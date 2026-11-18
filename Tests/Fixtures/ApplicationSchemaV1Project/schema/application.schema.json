@@ -1,0 +1,1 @@
+{"$schema":"https://json-schema.org/draft/2020-12/schema","title":"Synthetic Application Schema v1 fixture","type":"object","required":["id","applied_date","company","role","city","source","priority","status","stage","last_updated","next_follow_up","salary","contact","notes"]}

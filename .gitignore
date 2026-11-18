@@ -1,0 +1,30 @@
+# macOS and Xcode user/build state
+.DS_Store
+DerivedData/
+build/
+.build/
+*.xcuserstate
+*.xcscmblueprint
+xcuserdata/
+*.xcuserdatad/
+
+# Local credentials and diagnostic output
+.env
+.env.*
+*.pem
+*.p12
+*.mobileprovision
+*.log
+
+# User-owned JobPipeline data must remain outside source control
+*.jsonl
+*.sqlite
+*.sqlite3
+*.db
+
+# Dependencies are restored from the committed package lock for source builds.
+Integrations/JobPipelineMCP/node_modules/
+
+# Synthetic fixtures and examples are intentionally versioned.
+!Tests/Fixtures/**/*.jsonl
+!examples/**/*.jsonl

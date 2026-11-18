@@ -1,0 +1,3 @@
+{"id":"evt_9001","application_id":"app_9001","date":"2026-11-10","type":"application_created","detail":"合成测试记录","source":"fixture"}
+{"id":"evt_9002","application_id":"app_9001","date":"2026-11-11","type":"application_updated","detail":"Tracking updated","source":"fixture"}
+{"id":"evt_9003","application_id":"app_9003","date":"2026-10-03","type":"follow_up","detail":null,"source":"fixture"}

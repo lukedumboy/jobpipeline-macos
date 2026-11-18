@@ -1,0 +1,10 @@
+{
+    "extension_name": {
+        "message": "JobPipeline Job Capture",
+        "description": "The display name for the extension."
+    },
+    "extension_description": {
+        "message": "Read visible BOSS job postings and copy them for JobPipeline analysis.",
+        "description": "Description of the extension."
+    }
+}

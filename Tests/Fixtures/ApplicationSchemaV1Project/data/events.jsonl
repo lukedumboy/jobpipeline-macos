@@ -1,0 +1,2 @@
+{"id":"evt_1001","application_id":"app_1001","date":"2026-05-02","type":"application_created","detail":"历史事件","source":"fixture"}
+{"id":"evt_1002","application_id":"app_1001","date":"2026-05-06","type":"interview","detail":null,"source":"fixture"}

@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "JobPipeline Application Schema v2",
+  "type": "object",
+  "required": ["schema_version", "id", "posting_origin", "posting", "assessment", "tracking"],
+  "properties": {
+    "schema_version": { "const": "2.0" },
+    "id": { "type": "string", "pattern": "^app_[0-9]+$" },
+    "posting_origin": { "type": "string", "minLength": 1 },
+    "posting": { "$ref": "#/$defs/posting" },
+    "assessment": { "$ref": "#/$defs/assessment" },
+    "tracking": { "$ref": "#/$defs/tracking" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "posting_origin": { "const": "legacy_import" } } },
+      "then": {
+        "properties": {
+          "posting": {
+            "properties": {
+              "metadata": { "properties": { "status": { "type": "null" } } }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "posting": {
+            "properties": {
+              "metadata": { "properties": { "status": { "enum": ["success", "partial", "blocked", "error"] } } }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "nullableString": { "type": ["string", "null"] },
+    "posting": {
+      "type": "object",
+      "required": ["job", "company", "recruiter", "workplace", "metadata"],
+      "properties": {
+        "job": {
+          "type": "object",
+          "required": ["title", "salary_text", "location_text", "experience_text", "education_text", "description", "page_tags"],
+          "properties": {
+            "title": { "$ref": "#/$defs/nullableString" }, "salary_text": { "$ref": "#/$defs/nullableString" },
+            "location_text": { "$ref": "#/$defs/nullableString" }, "experience_text": { "$ref": "#/$defs/nullableString" },
+            "education_text": { "$ref": "#/$defs/nullableString" }, "description": { "$ref": "#/$defs/nullableString" },
+            "page_tags": { "type": ["array", "null"], "items": { "type": "string" } }
+          }
+        },
+        "company": {
+          "type": "object", "required": ["name", "short_name", "size_text", "industry_text", "financing_text"],
+          "properties": { "name": { "$ref": "#/$defs/nullableString" }, "short_name": { "$ref": "#/$defs/nullableString" }, "size_text": { "$ref": "#/$defs/nullableString" }, "industry_text": { "$ref": "#/$defs/nullableString" }, "financing_text": { "$ref": "#/$defs/nullableString" } }
+        },
+        "recruiter": { "type": "object", "required": ["name", "title", "company_text"], "properties": { "name": { "$ref": "#/$defs/nullableString" }, "title": { "$ref": "#/$defs/nullableString" }, "company_text": { "$ref": "#/$defs/nullableString" } } },
+        "workplace": { "type": "object", "required": ["address_text"], "properties": { "address_text": { "$ref": "#/$defs/nullableString" } } },
+        "metadata": {
+          "type": "object", "required": ["source_url", "extracted_at", "status", "schema_version", "missing_fields", "errors"],
+          "properties": {
+            "source_url": { "$ref": "#/$defs/nullableString" }, "extracted_at": { "$ref": "#/$defs/nullableString" },
+            "status": { "anyOf": [{ "enum": ["success", "partial", "blocked", "error"] }, { "type": "null" }] }, "schema_version": { "$ref": "#/$defs/nullableString" },
+            "missing_fields": { "type": "array", "items": { "type": "string" } }, "errors": { "type": "array", "items": { "type": "string" } }
+          }
+        }
+      }
+    },
+    "assessment": { "type": "object", "required": ["rating", "notes"], "properties": { "rating": { "$ref": "#/$defs/nullableString" }, "notes": { "$ref": "#/$defs/nullableString" } } },
+    "tracking": {
+      "type": "object", "required": ["status", "stage", "priority", "applied_date", "last_updated", "next_follow_up", "contact_text", "source_text"],
+      "properties": {
+        "status": { "enum": ["applied", "active", "offer", "rejected", "paused", "withdrawn"] }, "stage": { "$ref": "#/$defs/nullableString" },
+        "priority": { "enum": ["high", "medium", "low", "watch"] }, "applied_date": { "$ref": "#/$defs/nullableString" }, "last_updated": { "$ref": "#/$defs/nullableString" },
+        "next_follow_up": { "$ref": "#/$defs/nullableString" }, "contact_text": { "$ref": "#/$defs/nullableString" }, "source_text": { "$ref": "#/$defs/nullableString" }
+      }
+    }
+  }
+}

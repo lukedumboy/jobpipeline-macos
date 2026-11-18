@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>JobPipeline Job Capture</title>
+    <link rel="stylesheet" href="popup.css">
+    <script type="module" src="popup.js"></script>
+</head>
+<body>
+    <main class="popup-shell">
+        <header class="app-header">
+            <div>
+                <h1>Job Capture</h1>
+                <p id="status-message" role="status">正在读取当前 BOSS 页面…</p>
+            </div>
+            <div class="header-actions">
+                <span id="status-badge" class="status-badge" data-status="loading">读取中</span>
+                <button id="refresh" class="icon-button" type="button" title="重新读取" aria-label="重新读取">↻</button>
+            </div>
+        </header>
+
+        <section id="problem" class="problem" hidden>
+            <strong id="problem-title"></strong>
+            <p id="problem-detail"></p>
+        </section>
+
+        <div id="capture-content" hidden>
+            <section class="job-overview" aria-label="岗位概览">
+                <div class="title-row">
+                    <h2 id="job-title">未识别职位</h2>
+                    <span id="job-salary" class="salary"></span>
+                </div>
+                <p id="company-name" class="company-name"></p>
+                <div id="requirement-chips" class="chips" aria-label="岗位要求"></div>
+            </section>
+
+            <section id="details-section" class="details-section" aria-label="补充信息">
+                <h3>岗位详情</h3>
+                <dl id="details-list" class="details-list"></dl>
+            </section>
+
+            <section id="description-section" class="description-section" aria-label="职位描述" hidden>
+                <div class="section-heading">
+                    <h3>职位描述</h3>
+                    <button id="description-toggle" class="text-button" type="button">展开</button>
+                </div>
+                <pre id="job-description" class="description-body is-collapsed"></pre>
+            </section>
+
+            <section class="capture-actions" aria-label="复制操作">
+                <button id="copy" class="primary-button" type="button" disabled>复制岗位信息</button>
+                <button id="copy-json" class="secondary-button" type="button" disabled>复制原始 JSON</button>
+            </section>
+        </div>
+
+        <details id="developer-tools" class="developer-tools">
+            <summary>开发者工具</summary>
+            <p>仅在你主动操作时读取当前页面公开 DOM、Meta 与结构化数据摘要。</p>
+            <div class="developer-actions">
+                <button id="inspect" class="secondary-button" type="button">探查当前页面</button>
+                <button id="copy-report" class="secondary-button" type="button" disabled>复制探查报告</button>
+                <button id="export-report" class="secondary-button" type="button" disabled>导出检查 JSON</button>
+            </div>
+            <textarea id="inspection-output" readonly hidden placeholder="探查报告会显示在这里。"></textarea>
+        </details>
+    </main>
+</body>
+</html>
