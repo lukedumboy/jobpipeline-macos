@@ -1,7 +1,7 @@
 import Foundation
 
 /// The immutable, source-of-truth posting captured from a job board.
-struct ApplicationPosting: Codable, Hashable {
+nonisolated struct ApplicationPosting: Codable, Hashable {
     let job: PostedJob
     let company: PostedCompany
     let recruiter: PostedRecruiter
@@ -9,7 +9,7 @@ struct ApplicationPosting: Codable, Hashable {
     let metadata: PostingMetadata
 }
 
-struct PostedJob: Codable, Hashable {
+nonisolated struct PostedJob: Codable, Hashable {
     let title: String?
     let salaryText: String?
     let locationText: String?
@@ -29,7 +29,7 @@ struct PostedJob: Codable, Hashable {
     }
 }
 
-struct PostedCompany: Codable, Hashable {
+nonisolated struct PostedCompany: Codable, Hashable {
     let name: String?
     let shortName: String?
     let sizeText: String?
@@ -45,7 +45,7 @@ struct PostedCompany: Codable, Hashable {
     }
 }
 
-struct PostedRecruiter: Codable, Hashable {
+nonisolated struct PostedRecruiter: Codable, Hashable {
     let name: String?
     let title: String?
     let companyText: String?
@@ -56,7 +56,7 @@ struct PostedRecruiter: Codable, Hashable {
     }
 }
 
-struct PostedWorkplace: Codable, Hashable {
+nonisolated struct PostedWorkplace: Codable, Hashable {
     let addressText: String?
 
     enum CodingKeys: String, CodingKey {
@@ -64,7 +64,7 @@ struct PostedWorkplace: Codable, Hashable {
     }
 }
 
-struct PostingMetadata: Codable, Hashable {
+nonisolated struct PostingMetadata: Codable, Hashable {
     let sourceURL: String?
     let extractedAt: String?
     /// nil means this application was imported from legacy tracking data rather
@@ -84,12 +84,22 @@ struct PostingMetadata: Codable, Hashable {
     }
 }
 
-struct ApplicationAssessment: Codable, Hashable {
-    let rating: String?
-    let notes: String?
+nonisolated struct ApplicationAssessment: Codable, Hashable {
+    var notes: String?
+    var matchScore: Int? = nil
+    var scoreOrigin: String? = nil
+    var eligibility: String? = nil
+    var ratingPolicyVersion: Int? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case notes, eligibility
+        case matchScore = "match_score"
+        case scoreOrigin = "score_origin"
+        case ratingPolicyVersion = "rating_policy_version"
+    }
 }
 
-struct ApplicationTracking: Codable, Hashable {
+nonisolated struct ApplicationTracking: Codable, Hashable {
     let status: String
     let stage: String?
     let priority: String
@@ -109,7 +119,7 @@ struct ApplicationTracking: Codable, Hashable {
     }
 }
 
-struct JobApplication: Codable, Identifiable, Hashable {
+nonisolated struct JobApplication: Codable, Identifiable, Hashable {
     let schemaVersion: String
     let id: String
     let postingOrigin: String

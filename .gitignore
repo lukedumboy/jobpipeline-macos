@@ -28,3 +28,15 @@ Integrations/JobPipelineMCP/node_modules/
 # Synthetic fixtures and examples are intentionally versioned.
 !Tests/Fixtures/**/*.jsonl
 !examples/**/*.jsonl
+
+# Runtime supplied locally and workspace sidecars
+Integrations/JobPipelineMCP/Runtime/node/
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
+*.db-wal
+*.db-shm
+**/data/storage.json
+**/migration-backups/
+*.xcarchive

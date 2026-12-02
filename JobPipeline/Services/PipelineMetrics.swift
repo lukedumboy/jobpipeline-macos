@@ -58,10 +58,17 @@ struct PipelineMetrics {
     }
 
     func activity(days: Int = 14) -> [ActivityDay] {
-        let applicationsByDate = Dictionary(grouping: applications.compactMap { application -> (String, JobApplication)? in
+        let datedApplications = applications.compactMap { application -> (date: String, application: JobApplication, lastUpdated: String, id: String)? in
             guard let date = application.appliedDate else { return nil }
-            return (date, application)
-        }, by: \.0).mapValues { $0.map(\.1).sorted(by: Self.applicationOrder) }
+            return (date, application, application.lastUpdated ?? "", application.id)
+        }
+        let applicationsByDate = Dictionary(grouping: datedApplications, by: \.date).mapValues { records in
+            records.sorted {
+                if $0.lastUpdated != $1.lastUpdated { return $0.lastUpdated > $1.lastUpdated }
+                return $0.id < $1.id
+            }
+            .map(\.application)
+        }
         let eventsByDate = Dictionary(grouping: events, by: \.date).mapValues { $0.sorted(by: Self.eventOrder) }
 
         return DateOnly.daysEndingToday(count: days, now: now).reversed().map { date in
@@ -84,13 +91,6 @@ struct PipelineMetrics {
     var statusDistribution: [(value: String, count: Int)] { distribution(for: applications.map(\.status)) }
     var stageDistribution: [(value: String, count: Int)] {
         distribution(for: applications.compactMap(\.stage).filter { !$0.isEmpty })
-    }
-
-    nonisolated static func applicationOrder(_ lhs: JobApplication, _ rhs: JobApplication) -> Bool {
-        let left = lhs.lastUpdated ?? ""
-        let right = rhs.lastUpdated ?? ""
-        if left != right { return left > right }
-        return lhs.id < rhs.id
     }
 
     nonisolated static func eventOrder(_ lhs: JobEvent, _ rhs: JobEvent) -> Bool {

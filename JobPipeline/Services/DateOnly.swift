@@ -17,6 +17,11 @@ enum DateOnly {
         return String(format: "%04d-%02d-%02d", components.year ?? 0, components.month ?? 0, components.day ?? 0)
     }
 
+    static func display(_ value: String) -> String {
+        guard let date = date(from: value), string(from: date) == value else { return value }
+        return date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, calendar: calendar, timeZone: calendar.timeZone))
+    }
+
     static func daysEndingToday(count: Int, now: Date = .now) -> [Date] {
         guard count > 0 else { return [] }
         let today = calendar.startOfDay(for: now)

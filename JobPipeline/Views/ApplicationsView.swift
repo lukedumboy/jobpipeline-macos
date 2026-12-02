@@ -3,8 +3,10 @@ import SwiftUI
 struct ApplicationsView: View {
     private enum JobFitFilter: Hashable {
         case all
-        case unrated
-        case rating(String)
+        case minimumScore(Int)
+        case unscored
+
+        static let minimumScores = [90, 85, 80, 70]
     }
 
     private enum ApplicationSortColumn {
@@ -15,7 +17,21 @@ struct ApplicationsView: View {
         case status
         case stage
         case salary
+        case matchScore
         case lastUpdated
+    }
+
+    private struct UnifiedSearchResult {
+        let application: JobApplication
+        let label: String
+        let relevance: Int
+    }
+
+    private struct SearchSnapshot {
+        let applications: [JobApplication]
+        let resultByID: [JobApplication.ID: UnifiedSearchResult]
+
+        var count: Int { applications.count }
     }
 
     let applications: [JobApplication]
@@ -24,12 +40,16 @@ struct ApplicationsView: View {
     @Binding var hasUnsavedChanges: Bool
     @Binding var externalSaveRequest: UUID?
     @Binding var externalDiscardRequest: UUID?
+    @Binding var requestedApplicationID: JobApplication.ID?
     let onExternalSaveComplete: (Bool) -> Void
 
     @State private var selection: JobApplication.ID?
     @State private var draft: ApplicationDraft?
+    @State private var scoreInput = ""
     @State private var searchText = ""
+    @State private var searchSnapshot: SearchSnapshot?
     @FocusState private var isSearchFocused: Bool
+    @FocusState private var isTableFocused: Bool
     @State private var jobFitFilter: JobFitFilter = .all
     @State private var statusFilter: String?
     @State private var priorityFilter: String?
@@ -39,6 +59,7 @@ struct ApplicationsView: View {
         KeyPathComparator(\JobApplication.tableAppliedDate, order: .reverse)
     ]
     @State private var pendingSelection: JobApplication.ID?
+    @State private var focusTableAfterPendingSelection = false
     @State private var pendingDeletedEventIDs: Set<JobEvent.ID> = []
     @State private var showUnsavedSelectionConfirmation = false
     @State private var isSaving = false
@@ -50,32 +71,31 @@ struct ApplicationsView: View {
     }
     private var statuses: [String] { Array(Set(applications.map(\.status))).sorted() }
     private var stages: [String] { Array(Set(applications.compactMap(\.stage).filter { !$0.isEmpty })).sorted() }
-    private var ratings: [String] {
-        Array(Set(applications.compactMap { normalizedRating($0.assessment.rating) }))
-            .sorted { lhs, rhs in
-                let left = ratingSortOrder(lhs)
-                let right = ratingSortOrder(rhs)
-                return left == right ? lhs.localizedStandardCompare(rhs) == .orderedAscending : left < right
-            }
-    }
-    private var hasUnratedApplications: Bool { applications.contains { normalizedRating($0.assessment.rating) == nil } }
-    private var detailIsDirty: Bool { (draft?.isDirty ?? false) || !pendingDeletedEventIDs.isEmpty }
+    private var detailIsDirty: Bool { (draft?.isDirty ?? false) || (draft.map { scoreInput != $0.matchScore } ?? false) || !pendingDeletedEventIDs.isEmpty }
     private var activeMoreFilterCount: Int { (priorityFilter == nil ? 0 : 1) + (stageFilter == nil ? 0 : 1) }
+    private var searchTextBinding: Binding<String> {
+        Binding(
+            get: { searchText },
+            set: { value in
+                searchText = value
+                refreshSearchSnapshot(query: value)
+            }
+        )
+    }
 
-    private var filteredApplications: [JobApplication] {
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        return applications.filter { application in
-            let searchMatches = query.isEmpty || application.company.localizedCaseInsensitiveContains(query) || application.role.localizedCaseInsensitiveContains(query) || (application.notes?.localizedCaseInsensitiveContains(query) ?? false) || (application.posting.job.description?.localizedCaseInsensitiveContains(query) ?? false)
-            return searchMatches
-                && matchesJobFit(application)
+    private var activeFilterApplications: [JobApplication] {
+        applications.filter { application in
+            matchesJobFit(application)
                 && (statusFilter == nil || application.status == statusFilter)
                 && (priorityFilter == nil || application.priority == priorityFilter)
                 && (stageFilter == nil || application.stage == stageFilter)
         }
     }
 
-    private var sortedApplications: [JobApplication] {
-        filteredApplications.sorted(by: sortsBefore)
+    private var displayedSearchSnapshot: SearchSnapshot {
+        // The first body evaluation can precede onAppear. Later updates are
+        // driven explicitly by the search/filter/data change handlers below.
+        searchSnapshot ?? makeSearchSnapshot(query: searchText)
     }
 
     private var activeSortColumn: ApplicationSortColumn {
@@ -87,12 +107,21 @@ struct ApplicationsView: View {
         if keyPath == \JobApplication.status { return .status }
         if keyPath == \JobApplication.tableStage { return .stage }
         if keyPath == \JobApplication.tableSalaryMinimum { return .salary }
+        if keyPath == \JobApplication.tableMatchScore { return .matchScore }
         if keyPath == \JobApplication.tableLastUpdated { return .lastUpdated }
         return .appliedDate
     }
 
     private var sortAscending: Bool {
         sortOrder.first?.order == .forward
+    }
+
+    private var selectFirstJobAction: JobListCommandAction? {
+        guard !displayedSearchSnapshot.applications.isEmpty, !showUnsavedSelectionConfirmation else { return nil }
+        return JobListCommandAction(page: .applications) {
+            guard let first = displayedSearchSnapshot.applications.first, !showUnsavedSelectionConfirmation else { return }
+            requestSelection(first.id, focusTable: true)
+        }
     }
 
     var body: some View {
@@ -108,14 +137,22 @@ struct ApplicationsView: View {
             detailPane
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .searchable(text: $searchText, prompt: "搜索公司、岗位或备注")
+        .searchable(text: searchTextBinding, prompt: "search.applications")
         .searchFocused($isSearchFocused)
         .focusedSceneValue(\.jobPipelineSearchFieldFocus, $isSearchFocused)
+        .focusedSceneValue(\.selectFirstJob, selectFirstJobAction)
+        .onAppear {
+            refreshSearchSnapshot()
+            revealRequestedApplicationIfNeeded()
+        }
         .onChange(of: searchText) { _, _ in clearInvalidSelection() }
-        .onChange(of: jobFitFilter) { _, _ in clearInvalidSelection() }
-        .onChange(of: statusFilter) { _, _ in clearInvalidSelection() }
-        .onChange(of: priorityFilter) { _, _ in clearInvalidSelection() }
-        .onChange(of: stageFilter) { _, _ in clearInvalidSelection() }
+        .onChange(of: jobFitFilter) { _, _ in refreshSearchSnapshot(); clearInvalidSelection() }
+        .onChange(of: statusFilter) { _, _ in refreshSearchSnapshot(); clearInvalidSelection() }
+        .onChange(of: priorityFilter) { _, _ in refreshSearchSnapshot(); clearInvalidSelection() }
+        .onChange(of: stageFilter) { _, _ in refreshSearchSnapshot(); clearInvalidSelection() }
+        .onChange(of: sortOrder) { _, _ in refreshSearchSnapshot() }
+        .onChange(of: applications) { _, _ in refreshSearchSnapshot(); clearInvalidSelection() }
+        .onChange(of: requestedApplicationID) { _, _ in revealRequestedApplicationIfNeeded() }
         .onChange(of: detailIsDirty) { _, dirty in hasUnsavedChanges = dirty }
         .onChange(of: externalDiscardRequest) { _, request in
             guard request != nil else { return }
@@ -129,50 +166,71 @@ struct ApplicationsView: View {
                 onExternalSaveComplete(success)
             }
         }
-        .confirmationDialog("当前岗位有尚未保存的修改", isPresented: $showUnsavedSelectionConfirmation) {
-            Button("保存") { saveCurrentDraft { if $0 { commitPendingSelection() } } }
-            Button("放弃修改", role: .destructive) { cancelEditing(); commitPendingSelection() }
-            Button("取消", role: .cancel) { pendingSelection = selection }
+        .confirmationDialog("draft.unsaved.title", isPresented: $showUnsavedSelectionConfirmation) {
+            Button("action.save") { saveCurrentDraft { if $0 { commitPendingSelection() } } }
+            Button("action.discardChanges", role: .destructive) { cancelEditing(); commitPendingSelection() }
+            Button("action.cancel", role: .cancel) {
+                pendingSelection = selection
+                focusTableAfterPendingSelection = false
+            }
         } message: {
-            Text("切换岗位会丢失未保存的修改。")
+            Text("draft.switch.message")
         }
-        .alert("保存失败", isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })) {
-            Button("好", role: .cancel) { saveError = nil }
+        .alert("draft.save.failed", isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })) {
+            Button("action.ok", role: .cancel) { saveError = nil }
         } message: {
-            Text(saveError?.localizedDescription ?? "未知错误")
+            Text(saveError?.displayMessage ?? String(localized: "error.unknown"))
         }
-        .navigationTitle("Applications")
+        .navigationTitle(ProjectPage.applications.title)
     }
 
     private var tableSelection: Binding<JobApplication.ID?> {
-        Binding(get: { selection }, set: requestSelection)
+        Binding(get: { selection }, set: { requestSelection($0) })
     }
 
     private var masterPane: some View {
-        VStack(spacing: 0) {
-            filters
-            if filteredApplications.isEmpty {
-                ContentUnavailableView("没有符合当前筛选条件的岗位", systemImage: "line.3.horizontal.decrease.circle")
+        let snapshot = displayedSearchSnapshot
+        return VStack(spacing: 0) {
+            filters(resultCount: snapshot.count)
+            if applications.isEmpty {
+                ContentUnavailableView("applications.empty", systemImage: "briefcase", description: Text("applications.empty.description"))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if snapshot.applications.isEmpty {
+                ContentUnavailableView("applications.noResults", systemImage: "magnifyingglass", description: Text("applications.noResults.description"))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                Table(sortedApplications, selection: tableSelection, sortOrder: $sortOrder) {
-                    TableColumn("投递日期", value: \.tableAppliedDate) { Text($0.appliedDate ?? "—") }
+                Table(snapshot.applications, selection: tableSelection, sortOrder: $sortOrder) {
+                    TableColumn("field.appliedDate", value: \.tableAppliedDate) { Text($0.appliedDate.map { DateOnly.display($0) } ?? "—") }
                         .width(min: 112, ideal: 118, max: 132)
-                    TableColumn("最近更新时间", value: \.tableLastUpdated) { Text($0.lastUpdated ?? "—") }
+                    TableColumn("field.updated", value: \.tableLastUpdated) { Text($0.lastUpdated.map { DateOnly.display($0) } ?? "—") }
                         .width(min: 128, ideal: 135, max: 150)
-                    TableColumn("公司", value: \.company) { Text($0.company) }
+                    TableColumn("field.company", value: \.company) { application in
+                        HStack(spacing: 6) {
+                            Text(application.company).lineLimit(1)
+                            if let label = snapshot.resultByID[application.id]?.label {
+                                Text(localizedSearchLabel(label))
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
+                    }
                         .width(min: 190, ideal: 230, max: 340)
-                    TableColumn("岗位", value: \.role) { Text($0.role) }
+                    TableColumn("field.role", value: \.role) { Text($0.role) }
                         .width(min: 220, ideal: 270, max: 400)
-                    TableColumn("优先级", value: \.tablePriorityRank) { Text($0.priority) }
+                    TableColumn("field.priority", value: \.tablePriorityRank) { Text(ApplicationDisplayLabel.priority($0.priority)) }
                         .width(min: 90, ideal: 100, max: 120)
-                    TableColumn("状态", value: \.status) { Text($0.status) }
+                    TableColumn("field.status", value: \.status) { Text(ApplicationDisplayLabel.status($0.status)) }
                         .width(min: 100, ideal: 110, max: 140)
-                    TableColumn("阶段", value: \.tableStage) { Text($0.stage ?? "—") }
+                    TableColumn("field.stage", value: \.tableStage) { Text($0.stage.map(ApplicationDisplayLabel.stage) ?? "—") }
                         .width(min: 130, ideal: 150, max: 230)
-                    TableColumn("薪资", value: \.tableSalaryMinimum) { Text($0.salary ?? "—") }
+                    TableColumn("field.score", value: \.tableMatchScore) { application in
+                        Text(application.assessment.matchScore.map { "\($0)/100" } ?? String(localized: "filter.unscored"))
+                    }.width(min: 90, ideal: 100, max: 120)
+                    TableColumn("field.salary", value: \.tableSalaryMinimum) { Text($0.salary ?? "—") }
                         .width(min: 120, ideal: 140, max: 190)
                 }
+                .focused($isTableFocused)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -182,34 +240,37 @@ struct ApplicationsView: View {
     @ViewBuilder private var detailPane: some View {
         if let draft {
             ApplicationDetailView(
-                draft: binding(for: draft), events: events, pendingDeletedEventIDs: pendingDeletedEventIDs,
+                draft: binding(for: draft), scoreInput: $scoreInput, events: events, pendingDeletedEventIDs: pendingDeletedEventIDs,
                 existingStages: stages, writeAccess: store.writeAccess, isSaving: isSaving, detailIsDirty: detailIsDirty,
                 onSave: { saveCurrentDraft() }, onCancel: cancelEditing,
                 onMarkEventForDeletion: markEventForDeletion, onReauthorize: store.reauthorizeForWriting
             )
+        } else if displayedSearchSnapshot.applications.isEmpty {
+            Color.clear
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            ContentUnavailableView("选择一个岗位", systemImage: "briefcase")
+            ContentUnavailableView("applications.choose", systemImage: "briefcase")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
-    private var filters: some View {
+    private func filters(resultCount: Int) -> some View {
         ViewThatFits(in: .horizontal) {
-            filterControls(horizontal: true)
-            filterControls(horizontal: false)
+            filterControls(horizontal: true, resultCount: resultCount)
+            filterControls(horizontal: false, resultCount: resultCount)
         }
         .padding(12)
     }
 
     @ViewBuilder
-    private func filterControls(horizontal: Bool) -> some View {
+    private func filterControls(horizontal: Bool, resultCount: Int) -> some View {
         if horizontal {
             HStack(spacing: 10) {
                 jobFitPicker
                 statusPicker
                 moreFiltersButton
                 Spacer(minLength: 0)
-                resultCount
+                self.resultCount(resultCount)
             }
         } else {
             VStack(alignment: .leading, spacing: 8) {
@@ -218,29 +279,113 @@ struct ApplicationsView: View {
                     statusPicker
                     moreFiltersButton
                 }
-                resultCount
+                self.resultCount(resultCount)
             }
         }
     }
 
+    private func refreshSearchSnapshot(query: String? = nil) {
+        searchSnapshot = makeSearchSnapshot(query: query ?? searchText)
+    }
+
+    private func makeSearchSnapshot(query rawQuery: String) -> SearchSnapshot {
+        let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let filtered = activeFilterApplications
+        guard !query.isEmpty else {
+            return SearchSnapshot(applications: filtered.sorted(by: sortsBefore), resultByID: [:])
+        }
+
+        let companyMatches = Dictionary(
+            uniqueKeysWithValues: ApplicationCompanySearchService()
+                .matches(in: filtered, query: query)
+                .map { ($0.id, $0) }
+        )
+        let results = filtered.compactMap { application in
+            unifiedSearchResult(for: application, query: query, companyMatch: companyMatches[application.id])
+        }
+        .sorted(by: unifiedSearchSortsBefore)
+        let orderedApplications: [JobApplication]
+        if activeSortColumn == .appliedDate, !sortAscending {
+            orderedApplications = results.map(\.application)
+        } else {
+            orderedApplications = results.map(\.application).sorted(by: sortsBefore)
+        }
+        return SearchSnapshot(
+            applications: orderedApplications,
+            resultByID: Dictionary(uniqueKeysWithValues: results.map { ($0.application.id, $0) })
+        )
+    }
+
+    private func unifiedSearchResult(
+        for application: JobApplication,
+        query: String,
+        companyMatch: ApplicationCompanySearchService.Match?
+    ) -> UnifiedSearchResult? {
+        var candidates: [(label: String, relevance: Int)] = []
+
+        if let companyMatch {
+            candidates.append((companyMatch.matchType.displayName, companyMatch.score))
+        }
+        if let relevance = textRelevance(application.role, query: query) {
+            candidates.append(("岗位匹配", relevance))
+        }
+        if textRelevance(application.notes, query: query) != nil {
+            candidates.append(("内容匹配", 420))
+        }
+        if textRelevance(application.posting.job.description, query: query) != nil {
+            candidates.append(("内容匹配", 380))
+        }
+
+        guard let best = candidates.max(by: { lhs, rhs in
+            lhs.relevance == rhs.relevance
+                ? lhs.label.localizedStandardCompare(rhs.label) == .orderedDescending
+                : lhs.relevance < rhs.relevance
+        }) else { return nil }
+        return UnifiedSearchResult(application: application, label: best.label, relevance: best.relevance)
+    }
+
+    private func textRelevance(_ value: String?, query: String) -> Int? {
+        guard let value,
+              !value.isEmpty,
+              !query.isEmpty,
+              value.localizedCaseInsensitiveContains(query) else { return nil }
+        if value.compare(query, options: .caseInsensitive) == .orderedSame { return 900 }
+        if value.range(of: query, options: [.caseInsensitive, .anchored]) != nil { return 700 }
+        return 520
+    }
+
+    private func unifiedSearchSortsBefore(_ lhs: UnifiedSearchResult, _ rhs: UnifiedSearchResult) -> Bool {
+        if lhs.relevance != rhs.relevance { return lhs.relevance > rhs.relevance }
+        let leftDate = dateOnly(lhs.application.lastUpdated)
+        let rightDate = dateOnly(rhs.application.lastUpdated)
+        switch (leftDate, rightDate) {
+        case let (left?, right?) where left != right:
+            return left > right
+        case (_?, nil):
+            return true
+        case (nil, _?):
+            return false
+        default:
+            return applicationIDNumber(lhs.application.id) > applicationIDNumber(rhs.application.id)
+        }
+    }
+
     private var jobFitPicker: some View {
-        Picker("Job Fit", selection: $jobFitFilter) {
-            Text("全部评级").tag(JobFitFilter.all)
-            if hasUnratedApplications { Text("未评级").tag(JobFitFilter.unrated) }
-            if !ratings.isEmpty {
-                Divider()
-                ForEach(ratings, id: \.self) { rating in
-                    Text(rating).tag(JobFitFilter.rating(rating))
-                }
+        Picker("applications.filter.jobFit", selection: $jobFitFilter) {
+            Text("filter.allScores").tag(JobFitFilter.all)
+            Divider()
+            ForEach(JobFitFilter.minimumScores, id: \.self) { minimum in
+                Text("≥\(minimum)").tag(JobFitFilter.minimumScore(minimum))
             }
+            Text("filter.unscored").tag(JobFitFilter.unscored)
         }
         .frame(maxWidth: 155)
     }
 
     private var statusPicker: some View {
-        Picker("Status", selection: $statusFilter) {
-            Text("全部状态").tag(String?.none)
-            ForEach(statuses, id: \.self) { Text($0).tag(Optional($0)) }
+        Picker("field.status", selection: $statusFilter) {
+            Text("filter.allStatuses").tag(String?.none)
+            ForEach(statuses, id: \.self) { Text(ApplicationDisplayLabel.status($0)).tag(Optional($0)) }
         }
         .frame(maxWidth: 155)
     }
@@ -249,21 +394,21 @@ struct ApplicationsView: View {
         Button {
             isMoreFiltersPresented = true
         } label: {
-            Label(activeMoreFilterCount == 0 ? "更多筛选" : "更多筛选 (\(activeMoreFilterCount))", systemImage: "line.3.horizontal.decrease.circle")
+            Label(activeMoreFilterCount == 0 ? String(localized: "filter.more") : String(localized: "filter.moreCount", defaultValue: "More Filters (\(activeMoreFilterCount))"), systemImage: "line.3.horizontal.decrease.circle")
         }
         .popover(isPresented: $isMoreFiltersPresented, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 14) {
-                Text("更多筛选").font(.headline)
-                Picker("Follow-up Priority", selection: $priorityFilter) {
-                    Text("全部优先级").tag(String?.none)
-                    ForEach(priorities, id: \.self) { Text($0).tag(Optional($0)) }
+                Text("filter.more").font(.headline)
+                Picker("applications.filter.followUpPriority", selection: $priorityFilter) {
+                    Text("filter.allPriorities").tag(String?.none)
+                    ForEach(priorities, id: \.self) { Text(ApplicationDisplayLabel.priority($0)).tag(Optional($0)) }
                 }
-                Picker("Stage", selection: $stageFilter) {
-                    Text("全部阶段").tag(String?.none)
-                    ForEach(stages, id: \.self) { Text($0).tag(Optional($0)) }
+                Picker("field.stage", selection: $stageFilter) {
+                    Text("filter.allStages").tag(String?.none)
+                    ForEach(stages, id: \.self) { Text(ApplicationDisplayLabel.stage($0)).tag(Optional($0)) }
                 }
                 Divider()
-                Button("清除所有筛选", role: .destructive, action: clearFilters)
+                Button("filter.clearAll", role: .destructive, action: clearFilters)
                     .disabled(!hasActiveFilters)
             }
             .padding()
@@ -271,8 +416,8 @@ struct ApplicationsView: View {
         }
     }
 
-    private var resultCount: some View {
-        Text("\(filteredApplications.count) 个结果")
+    private func resultCount(_ count: Int) -> some View {
+        Text(String(localized: "applications.resultCount", defaultValue: "\(count) results"))
             .font(.caption)
             .foregroundStyle(.secondary)
             .monospacedDigit()
@@ -290,29 +435,11 @@ struct ApplicationsView: View {
     }
 
     private func matchesJobFit(_ application: JobApplication) -> Bool {
-        let rating = normalizedRating(application.assessment.rating)
+        let score = application.assessment.matchScore
         switch jobFitFilter {
         case .all: return true
-        case .unrated: return rating == nil
-        case let .rating(expected): return rating == expected
-        }
-    }
-
-    private func normalizedRating(_ value: String?) -> String? {
-        guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
-        return value.uppercased()
-    }
-
-    private func ratingSortOrder(_ rating: String) -> Int {
-        switch rating {
-        case "A+": 0
-        case "A": 1
-        case "A-": 2
-        case "B+": 3
-        case "B": 4
-        case "B-": 5
-        case "C": 6
-        default: 100
+        case .unscored: return score == nil
+        case let .minimumScore(minimum): return score.map { $0 >= minimum } ?? false
         }
     }
 
@@ -351,6 +478,8 @@ struct ApplicationsView: View {
             comparison = compareOptionalText(lhs.stage, rhs.stage)
         case .salary:
             comparison = compareOptionalNumber(lhs.tableSalaryMinimumValue, rhs.tableSalaryMinimumValue)
+        case .matchScore:
+            comparison = compareOptionalNumber(lhs.assessment.matchScore, rhs.assessment.matchScore)
         case .lastUpdated:
             comparison = compareOptionalDate(lhs.lastUpdated, rhs.lastUpdated)
         }
@@ -420,40 +549,74 @@ struct ApplicationsView: View {
         case .appliedDate: return application.appliedDate?.isEmpty != false
         case .stage: return application.stage?.isEmpty != false
         case .salary: return application.tableSalaryMinimumValue == nil
+        case .matchScore: return application.assessment.matchScore == nil
         case .lastUpdated: return application.lastUpdated?.isEmpty != false
         case .company, .role, .priority, .status: return false
         }
     }
 
-    private func requestSelection(_ newSelection: JobApplication.ID?) {
-        guard newSelection != selection else { return }
+    private func requestSelection(_ newSelection: JobApplication.ID?, focusTable: Bool = false) {
+        if newSelection == selection {
+            if focusTable { focusApplicationsTable() }
+            return
+        }
+
         if detailIsDirty {
             pendingSelection = newSelection
+            focusTableAfterPendingSelection = focusTable
             showUnsavedSelectionConfirmation = true
         } else {
             selection = newSelection
             loadDraft(for: newSelection)
+            if focusTable { focusApplicationsTable() }
         }
+    }
+
+    private func focusApplicationsTable() {
+        isSearchFocused = false
+        isTableFocused = true
+    }
+
+    private func revealRequestedApplicationIfNeeded() {
+        guard let requestedApplicationID else { return }
+        guard applications.contains(where: { $0.id == requestedApplicationID }) else {
+            self.requestedApplicationID = nil
+            return
+        }
+
+        searchText = ""
+        jobFitFilter = .all
+        statusFilter = nil
+        priorityFilter = nil
+        stageFilter = nil
+        refreshSearchSnapshot()
+        requestSelection(requestedApplicationID)
+        self.requestedApplicationID = nil
     }
 
     private func commitPendingSelection() {
         selection = pendingSelection
         loadDraft(for: pendingSelection)
         pendingSelection = nil
+        if focusTableAfterPendingSelection { focusApplicationsTable() }
+        focusTableAfterPendingSelection = false
     }
 
     private func loadDraft(for id: JobApplication.ID?) {
         pendingDeletedEventIDs.removeAll()
         if let id, let application = applications.first(where: { $0.id == id }) {
-            draft = ApplicationDraft(application: application)
+            let loaded = ApplicationDraft(application: application)
+            draft = loaded
+            scoreInput = loaded.matchScore
         } else {
             draft = nil
+            scoreInput = ""
         }
         hasUnsavedChanges = false
     }
 
     private func clearInvalidSelection() {
-        guard let selection, !filteredApplications.contains(where: { $0.id == selection }) else { return }
+        guard let selection, !displayedSearchSnapshot.applications.contains(where: { $0.id == selection }) else { return }
         requestSelection(nil)
     }
 
@@ -467,12 +630,27 @@ struct ApplicationsView: View {
     }
 
     private func saveCurrentDraft(completion: @escaping (Bool) -> Void = { _ in }) {
-        guard let draft, detailIsDirty else { completion(true); return }
+        guard var draft, detailIsDirty else { completion(true); return }
+        if scoreInput.isEmpty {
+            draft.matchScore = ""
+        } else {
+            guard scoreInput.utf8.allSatisfy({ (48...57).contains($0) }),
+                  let score = Int(scoreInput), (0...100).contains(score) else {
+                saveError = .invalidData(String(localized: "draft.score.invalid"))
+                completion(false)
+                return
+            }
+            draft.matchScore = String(score)
+        }
         isSaving = true
         defer { isSaving = false }
         do {
             let project = try store.save(draft: draft, deletingEventIDs: pendingDeletedEventIDs)
-            if let updated = project.applications.first(where: { $0.id == draft.applicationID }) { self.draft = ApplicationDraft(application: updated) }
+            if let updated = project.applications.first(where: { $0.id == draft.applicationID }) {
+                let loaded = ApplicationDraft(application: updated)
+                self.draft = loaded
+                scoreInput = loaded.matchScore
+            }
             pendingDeletedEventIDs.removeAll()
             hasUnsavedChanges = false
             completion(true)
@@ -499,6 +677,7 @@ private extension JobApplication {
         default: -1
         }
     }
+    var tableMatchScore: Int { assessment.matchScore ?? -1 }
     var tableSalaryMinimum: Int { tableSalaryMinimumValue ?? -1 }
     var tableSalaryMinimumValue: Int? {
         guard let salary, let range = salary.range(of: #"\d+(?:\.\d+)?"#, options: .regularExpression) else { return nil }
@@ -513,9 +692,18 @@ struct ApplicationDetailView: View {
         case tracking = "Tracking"
 
         var id: Self { self }
+
+        var title: LocalizedStringKey {
+            switch self {
+            case .posting: "applications.section.posting"
+            case .assessment: "applications.section.assessment"
+            case .tracking: "applications.section.tracking"
+            }
+        }
     }
 
     @Binding var draft: ApplicationDraft
+    @Binding var scoreInput: String
     let events: [JobEvent]
     let pendingDeletedEventIDs: Set<JobEvent.ID>
     let existingStages: [String]
@@ -540,9 +728,9 @@ struct ApplicationDetailView: View {
             VStack(alignment: .leading, spacing: 12) {
                 editorActions
                 header
-                Picker("详情", selection: $selectedSection) {
+                Picker("applications.detail", selection: $selectedSection) {
                     ForEach(DetailSection.allCases) { section in
-                        Text(section.rawValue).tag(section)
+                        Text(section.title).tag(section)
                     }
                 }
                 .pickerStyle(.segmented)
@@ -582,11 +770,16 @@ struct ApplicationDetailView: View {
     private var editorActions: some View {
         HStack {
             if writeAccess == .writable {
-                Button("取消", action: onCancel).disabled(!detailIsDirty || isSaving)
-                Button(isSaving ? "保存中…" : "保存", action: onSave).keyboardShortcut("s").disabled(!detailIsDirty || isSaving)
+                Button("action.cancel", action: onCancel).disabled(!detailIsDirty || isSaving)
+                Button(action: onSave) {
+                    Text(isSaving ? LocalizedStringKey("draft.saving") : LocalizedStringKey("action.save"))
+                }.keyboardShortcut("s").disabled(!detailIsDirty || isSaving)
+            } else if writeAccess == .unavailable {
+                Label("workspace.unavailable.short", systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+                Button("action.cancel", action: onCancel).disabled(!detailIsDirty || isSaving)
             } else {
-                Label("只读", systemImage: "lock.fill").foregroundStyle(.secondary)
-                Button("重新授权编辑权限…", action: onReauthorize)
+                Label("draft.readOnly", systemImage: "lock.fill").foregroundStyle(.secondary)
+                Button("draft.reauthorize", action: onReauthorize)
             }
             Spacer()
         }
@@ -594,15 +787,21 @@ struct ApplicationDetailView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Text(draft.role).font(.title2).fontWeight(.semibold)
-                    Spacer()
-                    if let salary = draft.salary { Text(salary).font(.title3).fontWeight(.medium) }
+            HStack(alignment: .top, spacing: 10) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Text(draft.role).font(.title2).fontWeight(.semibold)
+                        Spacer()
+                        if let salary = draft.salary { Text(salary).font(.title3).fontWeight(.medium) }
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(draft.role).font(.title2).fontWeight(.semibold)
+                        if let salary = draft.salary { Text(salary).font(.title3).fontWeight(.medium) }
+                    }
                 }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(draft.role).font(.title2).fontWeight(.semibold)
-                    if let salary = draft.salary { Text(salary).font(.title3).fontWeight(.medium) }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if let url = SafariTabLocatorService.sourceURL(draft.posting.metadata.sourceURL) {
+                    SafariJobLink(url: url, page: .applications)
                 }
             }
             Text(draft.company).font(.headline).foregroundStyle(.secondary)
@@ -610,7 +809,7 @@ struct ApplicationDetailView: View {
                 detailTag(draft.city)
                 detailTag(draft.posting.job.experienceText)
                 detailTag(draft.posting.job.educationText)
-                Text(draft.status).font(.caption).fontWeight(.medium).padding(.horizontal, 8).padding(.vertical, 4).background(.quaternary, in: Capsule())
+                Text(ApplicationDisplayLabel.status(draft.status)).font(.caption).fontWeight(.medium).padding(.horizontal, 8).padding(.vertical, 4).background(.quaternary, in: Capsule())
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -619,11 +818,11 @@ struct ApplicationDetailView: View {
 
     private func postingSection(availableWidth: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            sectionTitle("Posting", subtitle: "原始招聘资料仅供查看")
+            sectionTitle("applications.section.posting", subtitle: "applications.posting.subtitle")
 
             if let description = draft.posting.job.description, !description.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("完整 JD").font(.headline)
+                    Text("posting.fullDescription").font(.headline)
                     Text(description)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .fixedSize(horizontal: false, vertical: true)
@@ -631,9 +830,9 @@ struct ApplicationDetailView: View {
                 }
             } else {
                 ContentUnavailableView(
-                    "未提供完整 JD",
+                    "posting.noDescription",
                     systemImage: "doc.text",
-                    description: Text("此记录来自旧版求职跟踪数据，未包含原始岗位描述。")
+                    description: Text("applications.posting.legacyDescription")
                 )
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 12)
@@ -653,7 +852,7 @@ struct ApplicationDetailView: View {
                 }
             }
             if postingMissingFieldCount > 0 {
-                Text("另有 \(postingMissingFieldCount) 项原始岗位资料未提供。")
+                Text(String(localized: "posting.missingFieldCount", defaultValue: "\(postingMissingFieldCount) original posting fields were not provided."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -663,19 +862,24 @@ struct ApplicationDetailView: View {
 
     private var assessmentSection: some View {
         VStack(alignment: .leading, spacing: 18) {
-            sectionTitle("Assessment", subtitle: "主观评估与个人备注")
+            sectionTitle("applications.section.assessment", subtitle: "applications.assessment.subtitle")
             VStack(alignment: .leading, spacing: 6) {
-                Text("Rating").font(.headline)
-                Picker("Rating", selection: $draft.rating) {
-                    Text("未评级").tag("")
-                    ForEach(["A+", "A", "A-", "B+", "B", "B-", "C"], id: \.self) { Text($0).tag($0) }
+                Text("field.score").font(.headline)
+                HStack(spacing: 8) {
+                    TextField("filter.unscored", text: $scoreInput)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 72)
+                        .accessibilityLabel("applications.score.accessibility")
+                        .onSubmit(onSave)
+                    Text("/ 100").foregroundStyle(.secondary)
+                    Button("action.clear") { scoreInput = "" }
+                        .controlSize(.small)
+                        .disabled(scoreInput.isEmpty)
                 }
-                .labelsHidden()
-                .frame(maxWidth: 220, alignment: .leading)
             }
             Divider()
             VStack(alignment: .leading, spacing: 8) {
-                Text("Notes").font(.headline)
+                Text("field.notes").font(.headline)
                 TextEditor(text: $draft.notes)
                     .font(.body)
                     .frame(maxWidth: .infinity, minHeight: 220, alignment: .topLeading)
@@ -687,13 +891,13 @@ struct ApplicationDetailView: View {
 
     private func trackingSection(availableWidth: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 18) {
-            sectionTitle("Tracking", subtitle: "求职进展、联系信息与关联事件")
+            sectionTitle("applications.section.tracking", subtitle: "applications.tracking.subtitle")
             trackingFields(isWide: availableWidth >= 500)
                 .disabled(writeAccess != .writable || isSaving)
             Divider()
             VStack(alignment: .leading, spacing: 8) {
-                Text("Event Timeline").font(.headline)
-                if timeline.isEmpty { Text("暂无事件").foregroundStyle(.secondary) }
+                Text("applications.eventTimeline").font(.headline)
+                if timeline.isEmpty { Text("applications.timeline.empty").foregroundStyle(.secondary) }
                 else {
                     ForEach(timeline) { event in
                         EventTimelineRow(event: event, canDelete: writeAccess == .writable && !isSaving, onMarkForDeletion: { onMarkEventForDeletion(event.id) })
@@ -709,41 +913,41 @@ struct ApplicationDetailView: View {
     private func trackingFields(isWide: Bool) -> some View {
         let columns = isWide ? [GridItem(.flexible(minimum: 180), spacing: 20), GridItem(.flexible(minimum: 180), spacing: 20)] : [GridItem(.flexible())]
         LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
-            labeledControl("Status") {
-                Picker("Status", selection: $draft.status) { ForEach(statusOptions, id: \.self) { Text($0).tag($0) } }
+            labeledControl("field.status") {
+                Picker("field.status", selection: $draft.status) { ForEach(statusOptions, id: \.self) { Text(ApplicationDisplayLabel.status($0)).tag($0) } }
                     .labelsHidden()
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            labeledControl("Priority") {
-                Picker("Priority", selection: $draft.priority) { ForEach(priorityOptions, id: \.self) { Text($0).tag($0) } }
+            labeledControl("field.priority") {
+                Picker("field.priority", selection: $draft.priority) { ForEach(priorityOptions, id: \.self) { Text(ApplicationDisplayLabel.priority($0)).tag($0) } }
                     .labelsHidden()
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            labeledControl("Stage") {
-                TextField("Stage", text: $draft.stage, prompt: Text(existingStages.first ?? "例如 greeting"))
+            labeledControl("field.stage") {
+                TextField("field.stage", text: $draft.stage, prompt: Text(existingStages.first ?? String(localized: "applications.stage.example")))
                     .textFieldStyle(.roundedBorder)
             }
-            labeledControl("Contact") {
-                TextField("Contact", text: $draft.contactText)
+            labeledControl("field.contact") {
+                TextField("field.contact", text: $draft.contactText)
                     .textFieldStyle(.roundedBorder)
             }
-            labeledControl("Source") {
-                TextField("Source", text: $draft.sourceText)
+            labeledControl("field.source") {
+                TextField("field.source", text: $draft.sourceText)
                     .textFieldStyle(.roundedBorder)
             }
             followUpEditor
-            readonlyField("Applied Date", draft.appliedDate)
-            readonlyField("Last Updated", draft.originalLastUpdated)
+            readonlyField("field.appliedDate", draft.appliedDate.map { DateOnly.display($0) })
+            readonlyField("field.updated", draft.originalLastUpdated.map { DateOnly.display($0) })
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var followUpEditor: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Next Follow Up").font(.headline)
-            Toggle("设置跟进日期", isOn: Binding(get: { draft.nextFollowUp != nil }, set: { enabled in draft.nextFollowUp = enabled ? (draft.nextFollowUp ?? DateOnly.string(from: .now)) : nil }))
+            Text("applications.followUp").font(.headline)
+            Toggle("applications.setFollowUp", isOn: Binding(get: { draft.nextFollowUp != nil }, set: { enabled in draft.nextFollowUp = enabled ? (draft.nextFollowUp ?? DateOnly.string(from: .now)) : nil }))
             if draft.nextFollowUp != nil {
-                DatePicker("日期", selection: Binding(get: { DateOnly.date(from: draft.nextFollowUp ?? "") ?? .now }, set: { draft.nextFollowUp = DateOnly.string(from: $0) }), displayedComponents: .date)
+                DatePicker("field.date", selection: Binding(get: { DateOnly.date(from: draft.nextFollowUp ?? "") ?? .now }, set: { draft.nextFollowUp = DateOnly.string(from: $0) }), displayedComponents: .date)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -761,16 +965,16 @@ struct ApplicationDetailView: View {
 
     private var postingItems: [DetailItem] {
         [
-            DetailItem("工作地址", draft.posting.workplace.addressText),
-            DetailItem("公司", draft.posting.company.name),
-            DetailItem("公司简称", draft.posting.company.shortName),
-            DetailItem("公司规模", draft.posting.company.sizeText),
-            DetailItem("公司行业", draft.posting.company.industryText),
-            DetailItem("融资信息", draft.posting.company.financingText),
-            DetailItem("招聘人", recruiterText),
-            DetailItem("原始招聘链接", draft.posting.metadata.sourceURL),
-            DetailItem("抓取时间", draft.posting.metadata.extractedAt),
-            DetailItem("来源标识", draft.postingOrigin)
+            DetailItem("posting.address", draft.posting.workplace.addressText),
+            DetailItem("field.company", draft.posting.company.name),
+            DetailItem("posting.companyShortName", draft.posting.company.shortName),
+            DetailItem("posting.companySize", draft.posting.company.sizeText),
+            DetailItem("posting.industry", draft.posting.company.industryText),
+            DetailItem("posting.financing", draft.posting.company.financingText),
+            DetailItem("posting.recruiter", recruiterText),
+            DetailItem("posting.sourceURL", draft.posting.metadata.sourceURL),
+            DetailItem("posting.extractedAt", draft.posting.metadata.extractedAt.map { InboxDateFormatting.localizedCaptureDate($0) }),
+            DetailItem("posting.origin", draft.postingOrigin)
         ].compactMap { item in
             guard let value = item.value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
             return DetailItem(item.label, value)
@@ -787,7 +991,7 @@ struct ApplicationDetailView: View {
         return fields.count { $0?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false }
     }
 
-    private func sectionTitle(_ title: String, subtitle: String) -> some View {
+    private func sectionTitle(_ title: LocalizedStringKey, subtitle: LocalizedStringKey) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(title).font(.title3).fontWeight(.semibold)
             Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
@@ -796,7 +1000,7 @@ struct ApplicationDetailView: View {
 
     private func infoCell(_ item: DetailItem) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(item.label).font(.caption).foregroundStyle(.secondary)
+            Text(LocalizedStringKey(item.label)).font(.caption).foregroundStyle(.secondary)
             Text(item.value ?? "")
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
@@ -805,7 +1009,7 @@ struct ApplicationDetailView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func labeledControl<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
+    private func labeledControl<Content: View>(_ label: LocalizedStringKey, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(label).font(.headline)
             content().frame(maxWidth: .infinity, alignment: .leading)
@@ -813,10 +1017,10 @@ struct ApplicationDetailView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func readonlyField(_ label: String, _ value: String?) -> some View {
+    private func readonlyField(_ label: LocalizedStringKey, _ value: String?) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label).font(.headline)
-            Text(value ?? "未提供").foregroundStyle(value == nil ? .tertiary : .primary)
+            Text(value ?? String(localized: "field.notProvided")).foregroundStyle(value == nil ? .tertiary : .primary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -842,10 +1046,10 @@ private struct EventTimelineRow: View {
     var body: some View {
         ZStack(alignment: .topTrailing) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(event.date).font(.caption).foregroundStyle(.secondary)
+                Text(DateOnly.display(event.date)).font(.caption).foregroundStyle(.secondary)
                 Text(event.type).fontWeight(.medium)
                 if let detail = event.detail, !detail.isEmpty { Text(detail).textSelection(.enabled) }
-                Text("source: \(event.source) · \(event.id)").font(.caption).foregroundStyle(.secondary)
+                Text(String(localized: "applications.timeline.source", defaultValue: "Source: \(event.source) · \(event.id)")).font(.caption).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -855,7 +1059,7 @@ private struct EventTimelineRow: View {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
-                .help("删除记录")
+                .help("action.deleteRecord")
                 .padding(2)
                 .transition(.opacity)
             }
@@ -867,8 +1071,55 @@ private struct EventTimelineRow: View {
         }
         .contextMenu {
             if canDelete {
-                Button("删除记录", role: .destructive, action: onMarkForDeletion)
+                Button("action.deleteRecord", role: .destructive, action: onMarkForDeletion)
             }
         }
+    }
+}
+
+
+nonisolated enum ApplicationDisplayLabel {
+    static func status(_ value: String) -> String {
+        switch value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "applied": String(localized: "application.status.applied")
+        case "active": String(localized: "application.status.active")
+        case "offer": String(localized: "application.status.offer")
+        case "rejected": String(localized: "application.status.rejected")
+        case "paused": String(localized: "application.status.paused")
+        case "withdrawn": String(localized: "application.status.withdrawn")
+        default: value
+        }
+    }
+
+    static func priority(_ value: String) -> String {
+        switch value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "high": String(localized: "application.priority.high")
+        case "medium": String(localized: "application.priority.medium")
+        case "low": String(localized: "application.priority.low")
+        case "watch": String(localized: "application.priority.watch")
+        default: value
+        }
+    }
+
+    static func stage(_ value: String) -> String {
+        switch value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "greeting": String(localized: "application.stage.greeting")
+        case "resume_sent": String(localized: "application.stage.resume_sent")
+        case "interview": String(localized: "application.stage.interview")
+        case "offer", "rejected", "paused", "withdrawn": status(value)
+        default: value
+        }
+    }
+}
+
+private func localizedSearchLabel(_ value: String) -> String {
+    switch value {
+        case "精确匹配": String(localized: "applications.search.exact")
+        case "前缀匹配": String(localized: "applications.search.prefix")
+        case "包含匹配": String(localized: "applications.search.contains")
+        case "可能匹配": String(localized: "applications.search.possible")
+        case "岗位匹配": String(localized: "applications.search.role")
+        case "内容匹配": String(localized: "applications.search.content")
+    default: value
     }
 }

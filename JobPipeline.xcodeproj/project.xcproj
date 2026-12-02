@@ -8,10 +8,22 @@
     "development": "en",
     "supported": [
       "Base",
+      "zh-Hans",
     ],
   },
+  "packages": [
+    {
+      "kind": "remote",
+      "repository": "https://github.com/groue/GRDB.swift.git",
+      "version": {
+        "up-to-next-major-version": "7.12.0",
+      },
+    },
+  ],
   "files": [
     { "kind": "folder", "path": "JobPipeline", "target-membership": [ "JobPipeline" ] },
+    { "path": "JobPipeline/AppIcon.icon", "target-membership": [ "JobPipelineNativeSafariExtension/resources" ] },
+    { "kind": "folder", "path": "Shared", "target-membership": [ "JobPipeline", "JobPipelineNativeSafariExtension" ] },
     { "kind": "folder", "path": "schema", "target-membership": [ "JobPipeline" ] },
     { "kind": "folder", "path": "Integrations", "opaque-folders": [ "JobPipelineMCP", "TunnelClientRuntime" ], "target-membership": [ "JobPipeline" ] },
     {
@@ -33,11 +45,26 @@
         },
       ],
     }, {
+      "kind": "folder",
+      "path": "JobPipelineNativeSafariExtension",
+      "target-membership": [
+        "JobPipelineNativeSafariExtension",
+      ],
+      "membership-exceptions": [
+        {
+          "target": "JobPipelineNativeSafariExtension",
+          "exclusions": [
+            "Info.plist",
+          ],
+        },
+      ],
+    }, {
       "kind": "group",
       "name": "Products",
       "children": [
         { "path": "<PRODUCTS>/JobPipeline.app", "id": "000000000000000000000120", "type": "wrapper.application", "index": false },
-        { "path": "<PRODUCTS>/JobPipelineSafariExtension.appex", "id": "A3276C7F30A5936A00ADA32D", "type": "wrapper.app-extension", "index": false, "target-membership": [ { "build-phase": "JobPipeline/copy/Embed Foundation Extensions", "header-preservation": "remove-on-copy" } ] },
+        { "path": "<PRODUCTS>/JobPipelineSafariExtension.appex", "id": "A3276C7F30A5936A00ADA32D", "type": "wrapper.app-extension", "index": false },
+        { "path": "<PRODUCTS>/JobPipelineNativeSafariExtension.appex", "id": "A3B421A530B2871400D8BA7C", "type": "wrapper.app-extension", "index": false, "target-membership": [ { "build-phase": "JobPipeline/copy/Embed Foundation Extensions", "header-preservation": "remove-on-copy" } ] },
       ],
     },
   ],
@@ -48,7 +75,7 @@
       "product": "Products/JobPipeline.app",
       "product-type": "application",
       "dependencies": [
-        "JobPipelineSafariExtension",
+        "JobPipelineNativeSafariExtension",
       ],
       "build-phases": [
         "compile-sources",
@@ -60,14 +87,20 @@
           "bundle-base-path": "plugins-directory",
         },
       ],
+      "package-product-members": [
+        {
+          "package": "GRDB.swift",
+          "product-name": "GRDB",
+          "build-phase": { "build-phase": "frameworks" },
+        },
+      ],
       "build-settings": {
         "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon",
         "CODE_SIGN_ENTITLEMENTS": "JobPipeline/JobPipeline.entitlements",
         "CODE_SIGN_STYLE": "Automatic",
         "CURRENT_PROJECT_VERSION": "1",
-        "ENABLE_APP_SANDBOX": "YES",
+        "ENABLE_APP_SANDBOX": "NO",
         "ENABLE_PREVIEWS": "YES",
-        "ENABLE_USER_SELECTED_FILES": "readonly",
         "GENERATE_INFOPLIST_FILE": "YES",
         "INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]": "YES",
         "INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]": "YES",
@@ -111,7 +144,7 @@
         "CURRENT_PROJECT_VERSION": "1",
         "GENERATE_INFOPLIST_FILE": "YES",
         "INFOPLIST_FILE": "JobPipelineSafariExtension/Info.plist",
-        "INFOPLIST_KEY_CFBundleDisplayName": "JobPipelineSafariExtension",
+        "INFOPLIST_KEY_CFBundleDisplayName": "JobPipeline Web Extension",
         "INFOPLIST_KEY_NSHumanReadableCopyright": "",
         "LD_RUNPATH_SEARCH_PATHS": [
           "$(inherited)",
@@ -134,6 +167,50 @@
         "SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY": "YES",
         "SWIFT_VERSION": "5.0",
         "VALIDATE_PRODUCT[config=Release]": "YES",
+      },
+    }, {
+      "name": "JobPipelineNativeSafariExtension",
+      "id": "A3B421A430B2871400D8BA7C",
+      "product": "Products/JobPipelineNativeSafariExtension.appex",
+      "product-type": "app-extension",
+      "build-phases": [
+        "compile-sources",
+        "frameworks",
+        "resources",
+      ],
+      "build-settings": {
+        "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon",
+        "CODE_SIGN_ENTITLEMENTS": "JobPipelineNativeSafariExtension/JobPipelineNativeSafariExtension.entitlements",
+        "CODE_SIGN_STYLE": "Automatic",
+        "CURRENT_PROJECT_VERSION": "1",
+        "ENABLE_APP_SANDBOX": "YES",
+        "ENABLE_HARDENED_RUNTIME": "YES",
+        "ENABLE_USER_SELECTED_FILES": "readonly",
+        "GENERATE_INFOPLIST_FILE": "YES",
+        "INFOPLIST_FILE": "JobPipelineNativeSafariExtension/Info.plist",
+        "INFOPLIST_KEY_CFBundleDisplayName": "JobPipeline",
+        "INFOPLIST_KEY_NSHumanReadableCopyright": "",
+        "LD_RUNPATH_SEARCH_PATHS": [
+          "$(inherited)",
+          "@executable_path/../Frameworks",
+          "@executable_path/../../../../Frameworks",
+        ],
+        "MACOSX_DEPLOYMENT_TARGET": "12.0",
+        "MARKETING_VERSION": "1.0",
+        "OTHER_LDFLAGS": [
+          "-framework",
+          "SafariServices",
+        ],
+        "PRODUCT_BUNDLE_IDENTIFIER": "com.example.JobPipeline.JobPipelineNativeSafariExtension",
+        "PRODUCT_NAME": "$(TARGET_NAME)",
+        "REGISTER_APP_GROUPS": "YES",
+        "SDKROOT": "macosx",
+        "SKIP_INSTALL": "YES",
+        "STRING_CATALOG_GENERATE_SYMBOLS": "YES",
+        "SWIFT_APPROACHABLE_CONCURRENCY": "YES",
+        "SWIFT_EMIT_LOC_STRINGS": "YES",
+        "SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY": "YES",
+        "SWIFT_VERSION": "5.0",
       },
     },
   ],
@@ -172,7 +249,6 @@
     "DEAD_CODE_STRIPPING": "YES",
     "DEBUG_INFORMATION_FORMAT[config=Debug]": "dwarf",
     "DEBUG_INFORMATION_FORMAT[config=Release]": "dwarf-with-dsym",
-    "DEVELOPMENT_TEAM": "3VZ9FN7HVW",
     "DRIVERKIT_DEPLOYMENT_TARGET": "27.2",
     "ENABLE_NS_ASSERTIONS[config=Release]": "NO",
     "ENABLE_STRICT_OBJC_MSGSEND": "YES",

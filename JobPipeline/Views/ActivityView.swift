@@ -12,15 +12,31 @@ struct ActivityView: View {
     }
 
     var body: some View {
+        Group {
+            if project.applications.isEmpty && project.events.isEmpty {
+                ContentUnavailableView(
+                    "activity.empty",
+                    systemImage: "waveform",
+                    description: Text("activity.empty.description")
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                activityList
+            }
+        }
+        .navigationTitle(ProjectPage.activity.title)
+    }
+
+    private var activityList: some View {
         List(days) { day in
-            Section(day.dateString) {
-                Text("投递：\(day.applications.count)　事件：\(day.events.count)")
+            Section(DateOnly.display(day.dateString)) {
+                Text(String(localized: "activity.day.counts", defaultValue: "Applications: \(day.applications.count) · Events: \(day.events.count)"))
                     .foregroundStyle(.secondary)
                 if day.applications.isEmpty && day.events.isEmpty {
-                    Text("无活动").foregroundStyle(.secondary)
+                    Text("activity.day.empty").foregroundStyle(.secondary)
                 } else {
                     if !day.applications.isEmpty {
-                        Section("Applications") {
+                        Section("page.applications") {
                             ForEach(day.applications) { application in
                                 VStack(alignment: .leading) {
                                     Text(application.company)
@@ -30,11 +46,11 @@ struct ActivityView: View {
                         }
                     }
                     if !day.events.isEmpty {
-                        Section("Events") {
+                        Section("page.events") {
                             ForEach(day.events) { event in
                                 let application = byApplicationID[event.applicationID]
                                 VStack(alignment: .leading) {
-                                    Text(application.map { "\($0.company)｜\($0.role)" } ?? "Unknown Application")
+                                    Text(application.map { "\($0.company)｜\($0.role)" } ?? String(localized: "event.applicationMissing"))
                                     Text(event.type).foregroundStyle(.secondary)
                                 }
                             }
@@ -43,6 +59,5 @@ struct ActivityView: View {
                 }
             }
         }
-        .navigationTitle("Activity")
     }
 }

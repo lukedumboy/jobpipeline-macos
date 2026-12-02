@@ -15,6 +15,17 @@ final class TunnelConfigurationStore: ObservableObject {
         case persistenceVerificationFailed
         case keychain(OSStatus)
 
+        var displayMessage: String {
+            switch self {
+            case .invalidTunnelID: String(localized: "tunnel.error.missingID")
+            case .missingRuntimeAPIKey: String(localized: "tunnel.error.missingKey")
+            case .applicationSupportUnavailable: String(localized: "tunnel.error.applicationSupport")
+            case .persistenceVerificationFailed: String(localized: "tunnel.error.verify")
+            case let .keychain(status):
+                String(localized: "tunnel.error.keychain", defaultValue: "Could not access macOS Keychain: \(SecCopyErrorMessageString(status, nil) as String? ?? "OSStatus \(status)")")
+            }
+        }
+
         var errorDescription: String? {
             switch self {
             case .invalidTunnelID:

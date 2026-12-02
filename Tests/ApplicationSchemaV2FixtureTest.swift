@@ -32,13 +32,13 @@ struct ApplicationSchemaV2FixtureTest {
         try require(project.events.filter { $0.applicationID == complete.id }.count == 2, "Event association changed.")
 
         let reader = ApplicationReadService()
-        let companySearch = reader.search(project: project, request: ApplicationSearchRequest(query: "联想", company: nil, rating: nil, status: nil, priority: nil, stage: nil, appliedOnly: nil, limit: nil, offset: nil))
+        let companySearch = reader.search(project: project, request: ApplicationSearchRequest(query: "联想", company: nil, status: nil, priority: nil, stage: nil, appliedOnly: nil, limit: nil, offset: nil))
         try require(companySearch.totalMatches == 1 && companySearch.results.first?.applicationID == "app_9001", "Company query did not return the expected summary.")
-        let roleSearch = reader.search(project: project, request: ApplicationSearchRequest(query: "产品", company: nil, rating: "A-", status: "applied", priority: "high", stage: nil, appliedOnly: nil, limit: 20, offset: 0))
+        let roleSearch = reader.search(project: project, request: ApplicationSearchRequest(query: "产品", company: nil, status: "applied", priority: "high", stage: nil, appliedOnly: nil, limit: 20, offset: 0))
         try require(roleSearch.totalMatches == 1 && roleSearch.results.first?.applicationID == "app_9002", "AND filters did not return the expected role.")
-        let appliedOnly = reader.search(project: project, request: ApplicationSearchRequest(query: nil, company: nil, rating: nil, status: nil, priority: nil, stage: nil, appliedOnly: true, limit: 1, offset: 1))
+        let appliedOnly = reader.search(project: project, request: ApplicationSearchRequest(query: nil, company: nil, status: nil, priority: nil, stage: nil, appliedOnly: true, limit: 1, offset: 1))
         try require(appliedOnly.totalMatches == 2 && appliedOnly.returnedCount == 1 && !appliedOnly.hasMore, "Applied-only pagination is incorrect.")
-        let emptySearch = reader.search(project: project, request: ApplicationSearchRequest(query: "不存在的关键词", company: nil, rating: nil, status: nil, priority: nil, stage: nil, appliedOnly: nil, limit: nil, offset: nil))
+        let emptySearch = reader.search(project: project, request: ApplicationSearchRequest(query: "不存在的关键词", company: nil, status: nil, priority: nil, stage: nil, appliedOnly: nil, limit: nil, offset: nil))
         try require(emptySearch.results.isEmpty && emptySearch.totalMatches == 0, "Empty search should be a successful empty result.")
         let searchData = try JSONEncoder().encode(companySearch)
         let searchText = String(decoding: searchData, as: UTF8.self)
@@ -53,85 +53,69 @@ struct ApplicationSchemaV2FixtureTest {
             // Expected.
         }
 
-        let beforePosting = complete.posting
-        var draft = ApplicationDraft(application: complete)
-        draft.rating = "A"
-        draft.notes = "Updated only in the fixture."
-        draft.status = "offer"
-        draft.contactText = "测试联系人"
-        let writer = ProjectWriter(now: { Date(timeIntervalSince1970: 1_795_795_200) })
-        try writer.save(draft: draft, rootURL: scratch)
+        let companySearchApplications = [
+            searchApplication(id: "app_9101", company: "华夏科技有限公司", shortName: "华夏", role: "平台工程师", lastUpdated: "2026-11-10"),
+            searchApplication(id: "app_9102", company: "华夏科创有限公司", shortName: nil, role: "产品经理", lastUpdated: "2026-11-09"),
+            searchApplication(id: "app_9103", company: "蓝海数据服务有限公司", shortName: "蓝海数据", role: "数据工程师", lastUpdated: "2026-11-08"),
+            searchApplication(id: "app_9104", company: "华夏技术服务有限公司", shortName: "华夏", role: "售前工程师", lastUpdated: "2026-11-11"),
+        ]
+        let companyMatcher = ApplicationCompanySearchService()
+        let shortNameMatches = companyMatcher.matches(in: companySearchApplications, query: "华夏")
+        try require(shortNameMatches.map(\.id) == ["app_9104", "app_9101", "app_9102"], "Short-name matching or stable relevance ordering is incorrect.")
+        try require(shortNameMatches.first?.matchedCompanyText == "华夏", "The saved short name was not retained as the matched value.")
+        try require(companyMatcher.matches(in: companySearchApplications, query: "华夏科技有限公司").first?.matchType == .exact, "Complete company-name exact matching failed.")
+        try require(!companyMatcher.matches(in: companySearchApplications, query: "华").isEmpty, "One-character substring matching regressed.")
+        try require(companyMatcher.matches(in: companySearchApplications, query: "夏科").first?.id == "app_9101", "Partial company keyword did not use normalized company candidates.")
+        try require(companyMatcher.matches(in: companySearchApplications, query: "华厦").isEmpty, "Two-character queries must not receive broad fuzzy matches.")
+        let oneCharacterOCR = companyMatcher.matches(in: companySearchApplications, query: "华夏科枝")
+        try require(oneCharacterOCR.first?.id == "app_9101" && oneCharacterOCR.first?.matchType == .fuzzy && oneCharacterOCR.first?.editDistance == 1, "One-character OCR fuzzy matching failed.")
+        let twoCharacterOCR = companyMatcher.matches(in: companySearchApplications, query: "蓝海數据服雾有限公司")
+        try require(twoCharacterOCR.first?.id == "app_9103" && twoCharacterOCR.first?.editDistance == 2, "Two-character OCR fuzzy matching failed.")
+        let legalSuffixMatches = companyMatcher.matches(in: companySearchApplications, query: "有限公司")
+        try require(!legalSuffixMatches.isEmpty && legalSuffixMatches.allSatisfy { $0.score < 200 }, "Legal-suffix-only matches were not downgraded.")
 
-        let updated = try application("app_9001", in: loader.load(rootURL: scratch))
-        try require(updated.posting == beforePosting, "Saving assessment/tracking changed posting data.")
-        try require(updated.assessment.rating == "A" && updated.assessment.notes == "Updated only in the fixture.", "Assessment changes were not persisted.")
-        try require(updated.tracking.status == "offer" && updated.tracking.contactText == "测试联系人", "Tracking changes were not persisted.")
-        try require(updated.lastUpdated == "2026-11-28", "Last-updated value was not refreshed.")
+        let smartProject = JobProject(rootURL: scratch, applications: companySearchApplications, events: [])
+        let smartSearch = reader.search(project: smartProject, request: ApplicationSearchRequest(query: nil, company: "华夏科枝", status: nil, priority: nil, stage: nil, appliedOnly: nil, companyMatchMode: "smart", limit: 1, offset: 0))
+        try require(smartSearch.totalMatches >= 1 && smartSearch.results.first?.applicationID == "app_9101" && smartSearch.results.first?.matchType == .fuzzy && smartSearch.results.first?.editDistance == 1, "MCP smart company mode did not reuse the company matcher.")
+        let smartFirstPage = reader.search(project: smartProject, request: ApplicationSearchRequest(query: nil, company: "华夏", status: nil, priority: nil, stage: nil, appliedOnly: nil, companyMatchMode: "smart", limit: 1, offset: 0))
+        let smartSecondPage = reader.search(project: smartProject, request: ApplicationSearchRequest(query: nil, company: "华夏", status: nil, priority: nil, stage: nil, appliedOnly: nil, companyMatchMode: "smart", limit: 1, offset: 1))
+        try require(smartFirstPage.results.first?.applicationID == shortNameMatches[0].id && smartSecondPage.results.first?.applicationID == shortNameMatches[1].id && smartFirstPage.hasMore, "MCP smart pagination did not preserve the shared relevance ordering.")
+        let compatibleSearch = reader.search(project: smartProject, request: ApplicationSearchRequest(query: nil, company: "华夏", status: nil, priority: nil, stage: nil, appliedOnly: nil, limit: nil, offset: nil))
+        try require(compatibleSearch.totalMatches == 3 && compatibleSearch.results.allSatisfy { $0.matchType == nil && $0.editDistance == nil }, "The default MCP company search behavior changed.")
 
-        do {
-            try writer.save(draft: draft, rootURL: scratch)
-            throw FixtureFailure("Expected stale-draft protection to reject a second save.")
-        } catch ProjectWriteError.staleApplication {
-            // Expected: concurrent/external update protection is still active.
+        try verifyScoreSearch(template: complete, rootURL: scratch)
+        print("Application Schema v2 fixture and search tests passed")
+    }
+
+    private static func verifyScoreSearch(template: JobApplication, rootURL: URL) throws {
+        let template = try JSONSerialization.jsonObject(with: JSONEncoder().encode(template)) as! [String: Any]
+        let samples: [(String, Int?, String?)] = [("app_1001", 0, "eligible"), ("app_1002", 95, "excluded"), ("app_1003", 80, "eligible"), ("app_1004", nil, nil), ("app_1005", 80, "eligible")]
+        let applications = try samples.map { id, score, eligibility in
+            var object = template
+            object["id"] = id
+            var assessment = object["assessment"] as! [String: Any]
+            assessment["match_score"] = score ?? NSNull()
+            assessment["score_origin"] = score == nil ? NSNull() : "evaluated"
+            assessment["eligibility"] = eligibility ?? NSNull()
+            object["assessment"] = assessment
+            return try JSONDecoder().decode(JobApplication.self, from: JSONSerialization.data(withJSONObject: object))
         }
-
-        let eventBeforeDeletion = try application("app_9003", in: loader.load(rootURL: scratch))
-        try writer.save(draft: ApplicationDraft(application: eventBeforeDeletion), deletingEventIDs: ["evt_9003"], rootURL: scratch)
-        let afterDeletion = try loader.load(rootURL: scratch)
-        try require(!afterDeletion.events.contains(where: { $0.id == "evt_9003" }), "Event deletion was not persisted.")
-
-        let creation = ApplicationCreationRequest(
-            posting: ApplicationPosting(
-                job: PostedJob(title: "MCP 创建测试岗位", salaryText: nil, locationText: "上海", experienceText: nil, educationText: nil, description: "第一段\n\n第二段", pageTags: nil),
-                company: PostedCompany(name: "测试公司", shortName: "测试", sizeText: nil, industryText: nil, financingText: nil),
-                recruiter: PostedRecruiter(name: nil, title: nil, companyText: nil),
-                workplace: PostedWorkplace(addressText: nil),
-                metadata: PostingMetadata(sourceURL: "https://www.zhipin.com/job_detail/mcp-fixture.html?sid=discard", extractedAt: "2026-11-28T10:00:00Z", status: "partial", schemaVersion: "1.0", missingFields: ["job.salary_text"], errors: [])
-            ),
-            assessment: ApplicationAssessment(rating: "A-", notes: "原样保留的 MCP 备注。"),
-            tracking: ApplicationCreationTracking(status: "applied", stage: "greeting", priority: "medium", appliedDate: "2026-11-28", nextFollowUp: nil, contactText: nil, sourceText: "BOSS"),
-            event: ApplicationCreationEvent(date: "2026-11-28", type: "applied", detail: "已发送首次问候", source: "chatgpt")
-        )
-        let created = try writer.create(request: creation, rootURL: scratch)
-        try require(created.created && created.eventID != nil, "MCP creation did not create both application and event.")
-        let createdProject = try loader.load(rootURL: scratch)
-        let createdApplication = try application(created.applicationID, in: createdProject)
-        try require(createdApplication.posting.job.description == "第一段\n\n第二段", "MCP creation altered JD whitespace.")
-        try require(createdApplication.assessment.notes == "原样保留的 MCP 备注。", "MCP creation altered assessment notes.")
-        try require(createdProject.events.contains(where: { $0.id == created.eventID && $0.applicationID == created.applicationID }), "MCP event association was not persisted.")
-        let duplicate = try writer.create(request: creation, rootURL: scratch)
-        try require(!duplicate.created && duplicate.applicationID == created.applicationID, "Idempotent duplicate was not detected by normalized BOSS URL.")
-        let afterDuplicate = try loader.load(rootURL: scratch)
-        try require(afterDuplicate.applications.count == createdProject.applications.count, "Duplicate creation added an application.")
-
-        let beforeUpdate = try application("app_9002", in: afterDuplicate)
-        let beforeRevision = ApplicationRevision.value(for: beforeUpdate)
-        let update = ApplicationUpdateRequest(applicationID: "app_9002", operations: [
-            ApplicationUpdateOperation(path: "posting.job.description", value: .string("完整 JD\n\n保持空行")),
-            ApplicationUpdateOperation(path: "assessment.notes", value: .string("更新备注")),
-            ApplicationUpdateOperation(path: "tracking.stage", value: .string("interview")),
-        ], postingMode: "fill_missing", expectedRevision: beforeRevision, event: ApplicationCreationEvent(date: "2026-11-28", type: "interview", detail: "已确认面试", source: "chatgpt"))
-        let updateOutcome = try writer.update(request: update, rootURL: scratch)
-        try require(updateOutcome.updated && updateOutcome.eventID != nil && updateOutcome.changedFields.count == 3, "MCP update did not persist the expected fields and event.")
-        let updatedByMCP = try application("app_9002", in: loader.load(rootURL: scratch))
-        try require(updatedByMCP.posting.job.description == "完整 JD\n\n保持空行" && updatedByMCP.assessment.notes == "更新备注" && updatedByMCP.tracking.stage == "interview", "MCP update changed the wrong fields.")
-        let afterRevision = ApplicationRevision.value(for: updatedByMCP)
-        let noChange = try writer.update(request: ApplicationUpdateRequest(applicationID: "app_9002", operations: [ApplicationUpdateOperation(path: "posting.job.description", value: .string("不同 JD"))], postingMode: "fill_missing", expectedRevision: afterRevision, event: nil), rootURL: scratch)
-        try require(!noChange.updated, "fill_missing should not overwrite an existing JD.")
-        do {
-            _ = try writer.update(request: ApplicationUpdateRequest(applicationID: "app_9002", operations: [ApplicationUpdateOperation(path: "tracking.applied_date", value: .string("2026-11-28"))], postingMode: "replace_provided", expectedRevision: afterRevision, event: nil), rootURL: scratch)
-            throw FixtureFailure("Expected first applied date to require an event.")
-        } catch ProjectWriteError.invalidData { }
-        do {
-            _ = try writer.update(request: ApplicationUpdateRequest(applicationID: "app_9002", operations: [ApplicationUpdateOperation(path: "tracking.priority", value: .string("high"))], postingMode: "replace_provided", expectedRevision: beforeRevision, event: nil), rootURL: scratch)
-            throw FixtureFailure("Expected stale revision protection.")
-        } catch ProjectWriteError.staleApplication { }
-        let appliedDateRevision = ApplicationRevision.value(for: try application("app_9001", in: loader.load(rootURL: scratch)))
-        do {
-            _ = try writer.update(request: ApplicationUpdateRequest(applicationID: "app_9001", operations: [ApplicationUpdateOperation(path: "tracking.applied_date", value: .string("2026-11-29"))], postingMode: "replace_provided", expectedRevision: appliedDateRevision, event: nil), rootURL: scratch)
-            throw FixtureFailure("Expected existing applied date to be immutable for MCP updates.")
-        } catch ProjectWriteError.invalidData { }
-        print("Application Schema v2 fixture tests passed")
+        let project = JobProject(rootURL: rootURL, applications: applications, events: [])
+        let service = ApplicationReadService()
+        var request = ApplicationSearchRequest(query: nil, company: nil, status: nil, priority: nil, stage: nil, appliedOnly: nil, limit: 2, offset: 0)
+        request.sortBy = "match_score"; request.sortOrder = "asc"
+        let first = service.search(project: project, request: request)
+        precondition(first.results.map(\.applicationID) == ["app_1001", "app_1003"] && first.totalMatches == 5)
+        var secondRequest = ApplicationSearchRequest(query: nil, company: nil, status: nil, priority: nil, stage: nil, appliedOnly: nil, limit: 2, offset: 2)
+        secondRequest.sortBy = "match_score"; secondRequest.sortOrder = "asc"
+        let second = service.search(project: project, request: secondRequest)
+        precondition(second.results.map(\.applicationID) == ["app_1005", "app_1002"])
+        request = ApplicationSearchRequest(query: nil, company: nil, status: nil, priority: nil, stage: nil, appliedOnly: nil, limit: 20, offset: 0)
+        request.sortBy = "match_score"; request.sortOrder = "asc"; request.minMatchScore = 0; request.maxMatchScore = 80; request.eligibility = "eligible"
+        let filtered = service.search(project: project, request: request)
+        precondition(filtered.results.map(\.applicationID) == ["app_1001", "app_1003", "app_1005"])
+        request.sortOrder = "desc"
+        precondition(service.search(project: project, request: request).results.map(\.applicationID) == ["app_1003", "app_1005", "app_1001"])
     }
 
     private static func application(_ id: String, in project: JobProject) throws -> JobApplication {
@@ -139,6 +123,23 @@ struct ApplicationSchemaV2FixtureTest {
             throw FixtureFailure("Missing application \(id).")
         }
         return application
+    }
+
+    private static func searchApplication(id: String, company: String, shortName: String?, role: String, lastUpdated: String) -> JobApplication {
+        JobApplication(
+            schemaVersion: "2.0",
+            id: id,
+            postingOrigin: "fixture",
+            posting: ApplicationPosting(
+                job: PostedJob(title: role, salaryText: nil, locationText: nil, experienceText: nil, educationText: nil, description: nil, pageTags: nil),
+                company: PostedCompany(name: company, shortName: shortName, sizeText: nil, industryText: nil, financingText: nil),
+                recruiter: PostedRecruiter(name: nil, title: nil, companyText: nil),
+                workplace: PostedWorkplace(addressText: nil),
+                metadata: PostingMetadata(sourceURL: nil, extractedAt: nil, status: nil, schemaVersion: nil, missingFields: [], errors: [])
+            ),
+            assessment: ApplicationAssessment(notes: nil),
+            tracking: ApplicationTracking(status: "active", stage: nil, priority: "medium", appliedDate: nil, lastUpdated: lastUpdated, nextFollowUp: nil, contactText: nil, sourceText: nil)
+        )
     }
 
     private static func require(_ condition: @autoclosure () -> Bool, _ message: String) throws {

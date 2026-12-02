@@ -3,6 +3,25 @@
     const MAX_BODY_TEXT_LENGTH = 60000;
     const MAX_SAMPLE_LENGTH = 700;
     const SENSITIVE_ATTRIBUTE = /token|cookie|password|secret|session|authorization|auth|credential|key/i;
+    const CONTENT_DIAGNOSTIC_LIMIT = 40;
+    const contentDiagnostics = { initializedAt: new Date().toISOString(), listenerRegistered: false, messageCount: 0, recentEvents: [] };
+
+    function diagnosticRequestId(value) { return typeof value === "string" ? value.slice(0, 96) : null; }
+    function contentTrace(event, details = {}) {
+        const entry = { at: new Date().toISOString(), event, ...details };
+        contentDiagnostics.recentEvents.push(entry);
+        if (contentDiagnostics.recentEvents.length > CONTENT_DIAGNOSTIC_LIMIT) contentDiagnostics.recentEvents.splice(0, contentDiagnostics.recentEvents.length - CONTENT_DIAGNOSTIC_LIMIT);
+        console.debug("[JobPipeline Content]", event, details);
+    }
+    function contentDiagnosticsSnapshot() {
+        return {
+            initializedAt: contentDiagnostics.initializedAt,
+            listenerRegistered: contentDiagnostics.listenerRegistered,
+            messageCount: contentDiagnostics.messageCount,
+            recentEvents: contentDiagnostics.recentEvents.slice(-12),
+        };
+    }
+    contentTrace("initialized", { readyState: typeof document === "undefined" ? null : document.readyState });
 
     function compactText(value) { return String(value || "").replace(/\s+/g, " ").trim(); }
     function sample(value, limit = MAX_SAMPLE_LENGTH) { const text = compactText(value); return text.length > limit ? `${text.slice(0, limit)}…` : text; }
@@ -101,6 +120,10 @@
         return result;
     }
     function safeSourceURL() { const url = new URL(location.href); ["sid", "_security_check", "date8", "openWeapp", "fromSource"].forEach((key) => url.searchParams.delete(key)); return `${url.origin}${url.pathname}${url.search}`; }
+    function parseDesktopJob(rawHTML, options = {}) {
+        if (!globalThis.JobPipelineDesktopParser?.parseDesktopJob) return emptyResult("error", ["desktop_parser_unavailable"]);
+        return globalThis.JobPipelineDesktopParser.parseDesktopJob(rawHTML, { baseURL: location.href, ...options });
+    }
     function domDiagnostics() {
         return { readyState: document.readyState, title: compactText(document.title), url: safeSourceURL(), nodes: { currentJob: Boolean(document.querySelector("div.rec-position")), company: Boolean(document.querySelector("div.rec-position div.brandComBaseInfo")), recruiter: Boolean(document.querySelector("div.boss-message")), recommendations: Boolean(document.querySelector("div.reqular-box")) } };
     }
@@ -174,52 +197,106 @@
         result.workplace.address_text = preservedText(current.querySelector("p.detail-text.address"));
         return finalizeResult(result);
     }
-    function safeURL(value) { try { const url = new URL(value, location.href); return url.origin === location.origin ? `${url.pathname}${url.hash}` : url.origin; } catch (_) { return ""; } }
-    function reportURL() { return `${location.origin}${location.pathname}`; }
-    function selectorFor(element) {
-        if (!(element instanceof Element)) return "";
-        const parts = []; let current = element;
-        while (current && current !== document.body && parts.length < 5) {
-            let part = current.tagName.toLowerCase();
-            if (current.id) { part += `#${CSS.escape(current.id)}`; parts.unshift(part); break; }
-            const classes = [...current.classList].filter((name) => /^[A-Za-z][A-Za-z0-9_-]{0,60}$/.test(name)).slice(0, 2);
-            if (classes.length) part += classes.map((name) => `.${CSS.escape(name)}`).join("");
-            const siblings = [...(current.parentElement?.children || [])].filter((item) => item.tagName === current.tagName);
-            if (siblings.length > 1) part += `:nth-of-type(${siblings.indexOf(current) + 1})`;
-            parts.unshift(part); current = current.parentElement;
-        }
-        return `body > ${parts.join(" > ")}`;
+    const INSPECTION_LIMITS = Object.freeze({
+        maxTextNodes: 900,
+        maxCandidatesPerField: 6,
+        maxContainerCandidates: 12,
+        maxSemanticRegions: 12,
+        maxAncestorDepth: 10,
+        maxChildSummaries: 24,
+    });
+    function safeURL(value) {
+        try {
+            const url = new URL(value, location.href);
+            // Query and hash values can carry transient, identifying, or signed data.
+            return url.origin === location.origin ? url.pathname : url.origin;
+        } catch (_) { return ""; }
     }
+    function reportURL() { return `${location.origin}${location.pathname}`; }
+    function cssEscape(value) { return globalThis.CSS?.escape ? CSS.escape(String(value)) : String(value).replace(/[^A-Za-z0-9_-]/g, "\\\\$&"); }
+    function selectorSegment(element) {
+        let segment = element.tagName.toLowerCase();
+        if (element.id) return `${segment}#${cssEscape(element.id)}`;
+        const classes = [...element.classList]
+            .filter((name) => /^[A-Za-z][A-Za-z0-9_-]{0,60}$/.test(name))
+            .slice(0, 2);
+        if (classes.length) segment += classes.map((name) => `.${cssEscape(name)}`).join("");
+        const siblings = [...(element.parentElement?.children || [])].filter((item) => item.tagName === element.tagName);
+        if (siblings.length > 1) segment += `:nth-of-type(${siblings.indexOf(element) + 1})`;
+        return segment;
+    }
+    function selectorMatch(selector, element) {
+        try {
+            const matches = [...document.querySelectorAll(selector)];
+            return { matchCount: matches.length, verified: matches.includes(element), unique: matches.length === 1 && matches[0] === element };
+        } catch (_) { return { matchCount: 0, verified: false, unique: false }; }
+    }
+    function selectorInfo(element) {
+        if (!(element instanceof Element)) return { selector: "", matchCount: 0, verified: false, unique: false, ancestorDepth: 0, truncated: false };
+        let selector = selectorSegment(element);
+        let match = selectorMatch(selector, element);
+        if (match.unique) return { selector, ...match, ancestorDepth: 0, truncated: false };
+        let current = element.parentElement;
+        let parts = [selector];
+        let maxDepth = INSPECTION_LIMITS.maxAncestorDepth;
+        let seen = new Set();
+        let addCandidate = (candidate, depth, truncated) => {
+            if (seen.has(candidate)) return null;
+            seen.add(candidate);
+            const candidateMatch = selectorMatch(candidate, element);
+            return { selector: candidate, ...candidateMatch, ancestorDepth: depth, truncated };
+        };
+        for (let depth = 1; current && current !== document.documentElement && depth <= maxDepth; depth += 1) {
+            parts.unshift(selectorSegment(current));
+            const candidate = parts.join(" > ");
+            const info = addCandidate(candidate, depth, false);
+            if (info?.unique) return info;
+            if (info?.verified) { selector = info.selector; match = info; }
+            if (current === document.body) break;
+            current = current.parentElement;
+        }
+        // A depth-capped selector deliberately remains relative. It must never
+        // be prefixed with `body >` unless the full chain actually reaches body.
+        return { selector, ...match, ancestorDepth: Math.min(parts.length - 1, maxDepth), truncated: Boolean(current && current !== document.body) };
+    }
+    function selectorFor(element) { return selectorInfo(element).selector; }
     function safeAttributes(element) {
         const attributes = {};
+        const allowedDataNames = new Set(["data-testid", "data-test", "data-role", "data-view", "data-component", "data-index"]);
+        const allowedAriaNames = new Set(["aria-expanded", "aria-selected", "aria-controls", "aria-hidden", "aria-current"]);
         for (const attribute of element.attributes || []) {
             const name = attribute.name.toLowerCase(); if (SENSITIVE_ATTRIBUTE.test(name)) continue;
-            if (name === "id" || name === "class" || name === "role" || name === "title" || name === "itemprop" || name === "itemscope" || name === "itemtype" || name.startsWith("aria-") || name.startsWith("data-")) attributes[name] = sample(attribute.value, 180);
+            const value = String(attribute.value || "");
+            if (SENSITIVE_ATTRIBUTE.test(value)) continue;
+            if (name === "id" || name === "class" || name === "role" || name === "title" || name === "itemprop" || name === "itemscope" || name === "itemtype" || allowedAriaNames.has(name) || allowedDataNames.has(name)) attributes[name] = sample(value, 120);
             else if (name === "href" || name === "src") { const safe = safeURL(attribute.value); if (safe) attributes[name] = safe; }
         }
         return attributes;
     }
     function nodeSummary(element, label) {
         const text = visibleText(element);
-        return { label, tag: element.tagName.toLowerCase(), selector: selectorFor(element), textSample: sample(text), textLength: text.length, attributes: safeAttributes(element), parent: element.parentElement ? { tag: element.parentElement.tagName.toLowerCase(), selector: selectorFor(element.parentElement), textSample: sample(visibleText(element.parentElement), 260) } : null, childTags: [...element.children].slice(0, 12).map((child) => child.tagName.toLowerCase()) };
+        const selector = selectorInfo(element);
+        return { label, tag: element.tagName.toLowerCase(), selector: selector.selector, selectorMatchCount: selector.matchCount, selectorVerified: selector.verified, selectorUnique: selector.unique, selectorAncestorDepth: selector.ancestorDepth, selectorTruncated: selector.truncated, textSample: sample(text), textLength: text.length, attributes: safeAttributes(element), parent: element.parentElement ? { tag: element.parentElement.tagName.toLowerCase(), selector: selectorFor(element.parentElement), textSample: sample(visibleText(element.parentElement), 260) } : null, childTags: [...element.children].slice(0, 12).map((child) => child.tagName.toLowerCase()) };
     }
-    function semanticRegions() {
+    function semanticRegions(maxResults = INSPECTION_LIMITS.maxSemanticRegions) {
         const hints = [["岗位名称与薪资", /薪资|职位|岗位/], ["工作地点、经验和学历", /经验|学历|地点|地址|城市/], ["岗位描述正文", /职位描述|岗位职责|工作内容|职位详情/], ["任职要求", /任职要求|职位要求|任职资格/], ["招聘者", /招聘者|招聘顾问|HR|人事/], ["公司信息", /公司|融资|规模|行业/], ["详细地址", /详细地址|工作地址|上班地址/], ["其他职位", /其他职位|相似职位|推荐职位/]];
         const results = [], seen = new Set(), walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); let node;
-        while ((node = walker.nextNode())) {
+        let scanned = 0;
+        while ((node = walker.nextNode()) && scanned < INSPECTION_LIMITS.maxTextNodes && results.length < maxResults) {
+            scanned += 1;
             const text = compactText(node.nodeValue); if (!text || text.length > 180) continue;
             for (const [label, pattern] of hints) {
                 if (!pattern.test(text)) continue; let container = node.parentElement;
-                while (container && container !== document.body) { const length = visibleText(container).length; if (length >= text.length && length <= 12000 && /^(section|article|main|div|li)$/i.test(container.tagName)) break; container = container.parentElement; }
+                while (container && container !== document.body) { const length = visibleText(container).length; if (length >= text.length && length <= 12000 && /^(section|article|main|div)$/i.test(container.tagName)) break; container = container.parentElement; }
                 if (!container) continue; const key = `${label}:${selectorFor(container)}`;
                 if (!seen.has(key)) { seen.add(key); results.push(nodeSummary(container, label)); }
             }
         }
-        return results.slice(0, 32);
+        return results;
     }
     function measuredContainer(element, field) {
         const visible = visibleText(element), raw = compactText(element.textContent), style = window.getComputedStyle(element);
-        const children = [...element.children].slice(0, 40).map((child) => {
+        const children = [...element.children].slice(0, INSPECTION_LIMITS.maxChildSummaries).map((child) => {
             const childText = visibleText(child);
             return { tag: child.tagName.toLowerCase(), selector: selectorFor(child), textLength: childText.length, textSample: sample(childText, 320), attributes: safeAttributes(child) };
         });
@@ -238,29 +315,236 @@
         ];
         return anchors.map(([field, selector]) => {
             const elements = [...document.querySelectorAll(selector)];
-            return { field, selector, count: elements.length, nodes: elements.map((element) => measuredContainer(element, field)) };
+            const limited = elements.slice(0, INSPECTION_LIMITS.maxContainerCandidates);
+            return { field, selector, count: elements.length, nodesTruncated: elements.length > limited.length, nodes: limited.map((element) => measuredContainer(element, field)) };
         });
+    }
+    function layoutSummary(element) {
+        const rect = element.getBoundingClientRect();
+        const style = window.getComputedStyle(element);
+        return { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height), overflow: style.overflow, scrollable: element.scrollHeight > element.clientHeight + 8 || element.scrollWidth > element.clientWidth + 8 };
+    }
+    function candidateContainerSummary(element, label, evidence) {
+        return { ...measuredContainer(element, label), layout: layoutSummary(element), evidence };
+    }
+    function uniqueElements(elements) { return [...new Set(elements)].filter((element) => element instanceof Element); }
+    function desktopPanelCandidates() {
+        const roots = uniqueElements([...document.querySelectorAll("main, article, [role='main'], section")]);
+        const detailPanels = roots.filter((element) => {
+            const text = visibleText(element); const layout = layoutSummary(element);
+            return text.length >= 80 && layout.width >= 240 && layout.height >= 180 && /职位|岗位|工作|公司|薪资/.test(text);
+        }).slice(0, INSPECTION_LIMITS.maxContainerCandidates).map((element) => candidateContainerSummary(element, "desktop_detail_panel_candidate", ["visible main-like container", "contains job-related visible text"]));
+        const jobLists = roots.filter((element) => {
+            const layout = layoutSummary(element); const text = visibleText(element);
+            return layout.scrollable && text.length >= 80 && /职位|岗位|薪资|公司/.test(text);
+        }).slice(0, INSPECTION_LIMITS.maxContainerCandidates).map((element) => candidateContainerSummary(element, "desktop_job_list_candidate", ["scrollable container", "contains job-related visible text"]));
+        return { detailPanels, jobLists };
+    }
+    function anchorCandidates(field, pattern) {
+        const candidates = []; const seen = new Set();
+        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); let node; let scanned = 0;
+        while ((node = walker.nextNode()) && scanned < INSPECTION_LIMITS.maxTextNodes && candidates.length < INSPECTION_LIMITS.maxCandidatesPerField) {
+            scanned += 1;
+            const text = compactText(node.nodeValue);
+            if (!text || text.length > 160 || !pattern.test(text)) continue;
+            const anchor = node.parentElement;
+            if (!anchor) continue;
+            const container = [anchor, anchor.parentElement, anchor.parentElement?.parentElement].find((element) => element && /^(section|article|main|div|p|h[1-6])$/i.test(element.tagName)) || anchor;
+            const key = selectorFor(container);
+            if (!key || seen.has(key)) continue;
+            seen.add(key);
+            candidates.push({ anchorText: sample(text, 180), anchor: nodeSummary(anchor, `${field}_text_anchor`), container: measuredContainer(container, `${field}_candidate`), evidence: ["matched visible text anchor", "container selected from limited ancestor chain"] });
+        }
+        return candidates;
+    }
+    function headingCandidates() {
+        return [...document.querySelectorAll("h1, h2, h3, h4")]
+            .filter((element) => { const text = visibleText(element); return text.length > 0 && text.length <= 160; })
+            .slice(0, INSPECTION_LIMITS.maxCandidatesPerField)
+            .map((element) => ({ node: measuredContainer(element, "job_title_candidate"), evidence: ["visible heading", "not asserted to be current job title"] }));
+    }
+    function salaryCandidates() {
+        const values = [...document.querySelectorAll("span, p, div")];
+        const candidates = [];
+        for (const element of values.slice(0, INSPECTION_LIMITS.maxTextNodes)) {
+            if (candidates.length >= INSPECTION_LIMITS.maxCandidatesPerField) break;
+            const text = visibleText(element);
+            if (!text || text.length > 80 || !/(薪资|薪酬|面议|月薪|年薪|元\s*\/|[KkWw])/u.test(text)) continue;
+            candidates.push({ node: measuredContainer(element, "salary_candidate"), evidence: ["visible salary-related text or unit", "does not require ASCII-only numeric text"] });
+        }
+        return candidates;
+    }
+    function desktopInspection() {
+        const desktopRoute = location.hostname === "www.zhipin.com" && /^\/web\/geek\/jobs(?:\/|$)/.test(location.pathname);
+        const fieldAnchors = {
+            jobDescription: anchorCandidates("job_description", /职位描述|岗位职责|工作内容|职位详情|任职要求|职位要求|任职资格/),
+            company: anchorCandidates("company", /公司介绍|公司信息|公司规模|所属行业|融资/),
+            recruiter: anchorCandidates("recruiter", /招聘者|招聘顾问|招聘负责人|HR|人事/),
+            workplace: anchorCandidates("workplace", /工作地址|上班地址|详细地址|地址/),
+        };
+        return {
+            version: 1,
+            context: { desktopJobsRoute: desktopRoute, host: location.hostname, pathname: location.pathname },
+            limits: INSPECTION_LIMITS,
+            containers: desktopPanelCandidates(),
+            fields: { title: headingCandidates(), salary: salaryCandidates(), ...fieldAnchors },
+            semanticRegions: semanticRegions(),
+            notes: ["所有项目均为 DOM 候选证据，不代表已确认的桌面岗位字段。", "候选依据来自可见文本、有限祖先链与布局摘要；不会读取 Cookie、Token 或页面私有接口。"],
+        };
     }
     function metaSummary() { return [...document.querySelectorAll("meta[name], meta[property], meta[itemprop]")].filter((meta) => !SENSITIVE_ATTRIBUTE.test(`${meta.name} ${meta.getAttribute("property")} ${meta.getAttribute("itemprop")}`)).slice(0, 80).map((meta) => ({ key: meta.getAttribute("name") || meta.getAttribute("property") || meta.getAttribute("itemprop"), content: sample(meta.content, 500) })); }
     function valueShape(value) { if (Array.isArray(value)) return { kind: "array", length: value.length, itemKinds: [...new Set(value.slice(0, 5).map((item) => typeof item))] }; if (value && typeof value === "object") return { kind: "object", keys: Object.keys(value).slice(0, 40) }; return { kind: typeof value, sample: sample(value, 180) }; }
     function structuredDataSummary() { const inspect = (type) => [...document.querySelectorAll(`script[type="${type}"]`)].map((script, index) => { try { return { index, format: type, ...valueShape(JSON.parse(script.textContent)) }; } catch (_) { return { index, format: type, parseError: true }; } }); return { jsonLD: inspect("application/ld+json"), embeddedJSON: inspect("application/json") }; }
     function inspectionData() {
         const bodyText = compactText(document.body?.innerText), raw = bodyText.slice(0, MAX_BODY_TEXT_LENGTH);
-        return { reportVersion: 2, generatedAt: new Date().toISOString(), page: { url: reportURL(), hasQueryParameters: Boolean(location.search), title: compactText(document.title), readyState: document.readyState }, bodyText: raw, bodyTextLength: bodyText.length, bodyTextTruncated: bodyText.length > raw.length, pageStructure: { mainLikeElements: [...document.querySelectorAll("main, article, [role='main']")].map((element) => nodeSummary(element, "main-like container")), anchoredContainers: anchoredContainers(), linkCount: document.links.length, imageCount: document.images.length }, meta: metaSummary(), structuredData: structuredDataSummary(), notes: ["容器锚点来自本轮已确认的真实页面报告；不会把 reqular-box 的推荐岗位当作当前岗位。", "此报告基于生成时页面已渲染的公开 DOM；不会请求 BOSS 私有接口。", "选择器是现场 DOM 摘要，不保证跨页面或网站版本稳定。", "URL 查询参数、Cookie、Token、密码及疑似凭据属性不会导出。"] };
+        const mainLikeElements = [...document.querySelectorAll("main, article, [role='main']")];
+        return { reportVersion: 3, generatedAt: new Date().toISOString(), page: { url: reportURL(), hasQueryParameters: Boolean(location.search), title: compactText(document.title), readyState: document.readyState }, bodyText: raw, bodyTextLength: bodyText.length, bodyTextTruncated: bodyText.length > raw.length, pageStructure: { mainLikeElements: mainLikeElements.slice(0, INSPECTION_LIMITS.maxContainerCandidates).map((element) => nodeSummary(element, "main-like container")), mainLikeElementsTruncated: mainLikeElements.length > INSPECTION_LIMITS.maxContainerCandidates, anchoredContainers: anchoredContainers(), linkCount: document.links.length, imageCount: document.images.length }, desktopInspection: desktopInspection(), meta: metaSummary(), structuredData: structuredDataSummary(), notes: ["容器锚点来自本轮已确认的真实页面报告；不会把 reqular-box 的推荐岗位当作当前岗位。", "此报告基于生成时页面已渲染的公开 DOM；不会请求 BOSS 私有接口。", "选择器是现场 DOM 摘要，不保证跨页面或网站版本稳定。", "URL 查询参数、Cookie、Token、密码及疑似凭据属性不会导出。"] };
+    }
+    function diagnosticTextEvidence(container, pattern) {
+        const matches = [];
+        const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+        let node; let scanned = 0;
+        while ((node = walker.nextNode()) && scanned < INSPECTION_LIMITS.maxTextNodes && matches.length < 3) {
+            scanned += 1;
+            const text = compactText(node.nodeValue);
+            if (!text || text.length > 180 || !pattern.test(text)) continue;
+            if (node.parentElement) matches.push(nodeSummary(node.parentElement, "job_html_anchor"));
+        }
+        return matches;
+    }
+    function jobHTMLCandidate(container, depth) {
+        const headings = [...container.querySelectorAll("h1, h2, h3")]
+            .filter((element) => { const text = visibleText(element); return text.length > 0 && text.length <= 160; })
+            .slice(0, 3)
+            .map((element) => nodeSummary(element, "job_header_candidate"));
+        const description = diagnosticTextEvidence(container, /职位描述|岗位职责|工作内容|职位详情|任职要求|职位要求|任职资格/);
+        const recruiter = diagnosticTextEvidence(container, /招聘者|招聘顾问|招聘负责人|HR|人事/);
+        const workplace = diagnosticTextEvidence(container, /工作地址|上班地址|详细地址|地址/);
+        const evidence = { header: headings, description, recruiter, workplace };
+        const missing = Object.entries(evidence).filter(([, values]) => values.length === 0).map(([key]) => key);
+        const candidate = { depth, container: measuredContainer(container, "job_html_container_candidate"), evidence, missing, complete: missing.length === 0 };
+        Object.defineProperty(candidate, "element", { value: container, enumerable: false });
+        return candidate;
+    }
+    function jobHTMLContainerCandidates() {
+        const anchor = document.querySelector("div.job-detail-body");
+        if (!anchor) return { anchor: null, candidates: [] };
+        const candidates = [];
+        let current = anchor;
+        // Do not fall back to body: this diagnostic must never export the
+        // complete page merely because broad page-level text happens to match.
+        for (let depth = 0; current && current !== document.body && current !== document.documentElement && depth <= INSPECTION_LIMITS.maxAncestorDepth; depth += 1) {
+            candidates.push(jobHTMLCandidate(current, depth));
+            current = current.parentElement;
+        }
+        return { anchor, candidates };
+    }
+    function sanitizeDiagnosticClone(clone) {
+        clone.querySelectorAll("script, style, iframe, frame, frameset, object, embed, link, meta, form, input, textarea, select, option, button, video, audio, canvas").forEach((element) => element.remove());
+        [clone, ...clone.querySelectorAll("*")].forEach((element) => {
+            for (const attribute of [...element.attributes]) {
+                const name = attribute.name.toLowerCase();
+                const value = String(attribute.value || "");
+                if (/^on/i.test(name) || name === "style" || name === "srcset" || name === "contenteditable" || SENSITIVE_ATTRIBUTE.test(name) || SENSITIVE_ATTRIBUTE.test(value)) {
+                    element.removeAttribute(attribute.name);
+                    continue;
+                }
+                if (name === "href" || name === "src" || name === "action") {
+                    const safe = safeURL(value);
+                    if (safe) element.setAttribute(attribute.name, safe);
+                    else element.removeAttribute(attribute.name);
+                    continue;
+                }
+                const structural = name === "id" || name === "class" || name === "role" || name === "title" || name === "itemprop" || name === "itemscope" || name === "itemtype" || ["aria-expanded", "aria-selected", "aria-controls", "aria-hidden", "aria-current", "data-testid", "data-test", "data-role", "data-view", "data-component", "data-index"].includes(name);
+                if (!structural) element.removeAttribute(attribute.name);
+            }
+        });
+        const walker = document.createTreeWalker(clone, NodeFilter.SHOW_TEXT);
+        let node;
+        while ((node = walker.nextNode())) {
+            node.nodeValue = String(node.nodeValue || "")
+                .replace(/\b1[3-9]\d{9}\b/g, "[redacted-phone]")
+                .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[redacted-email]");
+        }
+        return clone;
+    }
+    function jobHTMLSnapshot() {
+        const { anchor, candidates } = jobHTMLContainerCandidates();
+        if (!anchor) {
+            return { ok: false, error: { code: "job_detail_anchor_not_found", message: "未找到 div.job-detail-body；未导出整页 HTML。", missing: ["job_detail_anchor"], candidates: [] } };
+        }
+        const selected = candidates.find((candidate) => candidate.complete);
+        if (!selected) {
+            const missing = [...new Set(candidates.flatMap((candidate) => candidate.missing))];
+            return { ok: false, error: { code: "job_detail_container_incomplete", message: `未能确认同时包含岗位头部、JD、招聘者和地址的岗位容器；缺失：${missing.join("、") || "未知"}。未导出整页 HTML。`, missing, candidates } };
+        }
+        const clone = selected.element ? sanitizeDiagnosticClone(selected.element.cloneNode(true)) : null;
+        if (!clone) {
+            return { ok: false, error: { code: "job_detail_clone_failed", message: "岗位容器无法克隆；未导出 HTML。", missing: [], candidates } };
+        }
+        const html = [
+            "<!doctype html>",
+            "<!-- JobPipeline static DOM diagnostic snapshot. Scripts, active form data, credentials, query parameters, and media were removed. -->",
+            "<html><head><meta charset=\"utf-8\"><title>JobPipeline Job DOM Diagnostic</title></head><body>",
+            clone.outerHTML,
+            "</body></html>",
+        ].join("\n");
+        return { ok: true, data: { version: 1, page: { url: reportURL(), title: compactText(document.title) }, selectedCandidate: selected, candidateCount: candidates.length, html } };
+    }
+    function responseShape(payload) {
+        return { ok: payload?.ok === true, hasData: Object.prototype.hasOwnProperty.call(payload || {}, "data") && payload.data !== undefined, keys: Object.keys(payload || {}).slice(0, 12) };
+    }
+    function respond(sendResponse, branch, requestId, payload) {
+        const response = { ...payload, contentDiagnostics: contentDiagnosticsSnapshot() };
+        sendResponse(response);
+        contentTrace("response_sent", { requestId, branch, ...responseShape(response) });
     }
     browser.runtime.onMessage.addListener((request, _sender, sendResponse) => {
+        const requestId = diagnosticRequestId(request?.requestId);
+        const type = typeof request?.type === "string" ? request.type : "unknown";
+        contentDiagnostics.messageCount += 1;
+        contentTrace("message_received", { requestId, type });
         try {
-            if (request?.type === "jobPipeline.readJob") sendResponse({ ok: true, data: jobData() });
-            else if (request?.type === "jobPipeline.waitForJob") {
-                waitForJobContainer(request.timeoutMs).then((diagnostics) => sendResponse({ ok: true, data: diagnostics })).catch((error) => sendResponse({ ok: false, code: error.code || "job_not_ready", error: error.message || String(error), diagnostics: { ...domDiagnostics(), evidence: error.evidence || null }, stack: error.stack || null }));
+            if (type === "jobPipeline.debugPing") {
+                contentTrace("branch_entered", { requestId, branch: "debugPing" });
+                respond(sendResponse, "debugPing", requestId, { ok: true, data: { alive: true, readyState: document.readyState } });
+            } else if (type === "jobPipeline.readJob") {
+                contentTrace("branch_entered", { requestId, branch: "readJob" });
+                respond(sendResponse, "readJob", requestId, { ok: true, data: jobData() });
+            } else if (type === "jobPipeline.waitForJob") {
+                contentTrace("branch_entered", { requestId, branch: "waitForJob" });
+                waitForJobContainer(request.timeoutMs)
+                    .then((diagnostics) => respond(sendResponse, "waitForJob", requestId, { ok: true, data: diagnostics }))
+                    .catch((error) => respond(sendResponse, "waitForJob", requestId, { ok: false, code: error.code || "job_not_ready", error: error.message || String(error), diagnostics: { ...domDiagnostics(), evidence: error.evidence || null }, stack: error.stack || null }));
                 return true;
-            } else if (request?.type === "jobPipeline.diagnostics") sendResponse({ ok: true, data: domDiagnostics() });
-            else if (request?.type === "jobPipeline.inspectPage") sendResponse({ ok: true, data: inspectionData() });
-            else sendResponse({ ok: false, error: "不支持的扩展消息。" });
-        } catch (error) { sendResponse({ ok: false, error: `页面读取失败：${error.message || String(error)}`, diagnostics: domDiagnostics(), stack: error.stack || null }); }
+            } else if (type === "jobPipeline.diagnostics") {
+                contentTrace("branch_entered", { requestId, branch: "diagnostics" });
+                respond(sendResponse, "diagnostics", requestId, { ok: true, data: domDiagnostics() });
+            } else if (type === "jobPipeline.inspectPage") {
+                contentTrace("branch_entered", { requestId, branch: "inspectPage" });
+                respond(sendResponse, "inspectPage", requestId, { ok: true, data: inspectionData() });
+            } else if (type === "jobPipeline.inspectJobHTML") {
+                contentTrace("branch_entered", { requestId, branch: "inspectJobHTML" });
+                const snapshot = jobHTMLSnapshot();
+                respond(sendResponse, "inspectJobHTML", requestId, snapshot.ok ? snapshot : { ok: false, error: snapshot.error.message, diagnostics: snapshot.error });
+            } else {
+                contentTrace("branch_entered", { requestId, branch: "unsupported" });
+                respond(sendResponse, "unsupported", requestId, { ok: false, error: "不支持的扩展消息。" });
+            }
+        } catch (error) {
+            const message = error?.message || String(error);
+            contentTrace("handler_failed", { requestId, type, error: String(message).slice(0, 240) });
+            try {
+                respond(sendResponse, "handler_error", requestId, { ok: false, error: `页面读取失败：${message}`, diagnostics: domDiagnostics(), stack: error.stack || null });
+            } catch (responseError) {
+                contentTrace("response_failed", { requestId, type, error: String(responseError?.message || responseError).slice(0, 240) });
+            }
+        }
         return false;
     });
+    contentDiagnostics.listenerRegistered = true;
+    contentTrace("listener_registered", { readyState: typeof document === "undefined" ? null : document.readyState });
     if (typeof module !== "undefined" && module.exports) {
-        module.exports = { jobData, preservedText, companyFacts, requirementTexts, shortCompanyName, finalizeResult };
+        module.exports = { jobData, parseDesktopJob, preservedText, companyFacts, requirementTexts, shortCompanyName, finalizeResult, inspectionData, selectorInfo, jobHTMLSnapshot };
     }
 })();

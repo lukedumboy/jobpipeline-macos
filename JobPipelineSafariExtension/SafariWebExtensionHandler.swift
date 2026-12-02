@@ -2,7 +2,7 @@
 //  SafariWebExtensionHandler.swift
 //  JobPipelineSafariExtension
 //
-//  JobPipeline Safari extension request handler.
+//  Created by Luke on 11/12/26.
 //
 
 import SafariServices

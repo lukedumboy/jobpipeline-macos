@@ -6,6 +6,7 @@ struct ApplicationDraft: Equatable {
     let posting: ApplicationPosting
     let postingOrigin: String
     let appliedDate: String?
+    let originalAssessment: ApplicationAssessment
 
     private let originalPriority: String
     private let originalStatus: String
@@ -13,7 +14,6 @@ struct ApplicationDraft: Equatable {
     private let originalNextFollowUp: String?
     private let originalContactText: String?
     private let originalSourceText: String?
-    private let originalRating: String?
     private let originalNotes: String?
 
     var priority: String
@@ -22,7 +22,7 @@ struct ApplicationDraft: Equatable {
     var nextFollowUp: String?
     var contactText: String
     var sourceText: String
-    var rating: String
+    var matchScore: String
     var notes: String
 
     init(application: JobApplication) {
@@ -31,13 +31,13 @@ struct ApplicationDraft: Equatable {
         posting = application.posting
         postingOrigin = application.postingOrigin
         appliedDate = application.appliedDate
+        originalAssessment = application.assessment
         originalPriority = application.priority
         originalStatus = application.status
         originalStage = application.stage
         originalNextFollowUp = application.nextFollowUp
         originalContactText = application.contact
         originalSourceText = application.source
-        originalRating = application.assessment.rating
         originalNotes = application.notes
         priority = application.priority
         status = application.status
@@ -45,7 +45,7 @@ struct ApplicationDraft: Equatable {
         nextFollowUp = application.nextFollowUp
         contactText = application.contact ?? ""
         sourceText = application.source ?? ""
-        rating = application.assessment.rating ?? ""
+        matchScore = application.assessment.matchScore.map(String.init) ?? ""
         notes = application.notes ?? ""
     }
 
@@ -58,12 +58,12 @@ struct ApplicationDraft: Equatable {
         ApplicationChanges(
             priority: priority == originalPriority ? nil : priority,
             status: status == originalStatus ? nil : status,
-            stage: normalized(stage) == originalStage ? .unchanged : .changed(normalized(stage)),
+            stage: normalized(stage) == originalStage.flatMap(normalized) ? .unchanged : .changed(normalized(stage)),
             nextFollowUp: nextFollowUp == originalNextFollowUp ? .unchanged : .changed(nextFollowUp),
-            contactText: normalized(contactText) == originalContactText ? .unchanged : .changed(normalized(contactText)),
-            sourceText: normalized(sourceText) == originalSourceText ? .unchanged : .changed(normalized(sourceText)),
-            rating: normalized(rating) == originalRating ? .unchanged : .changed(normalized(rating)),
-            notes: normalized(notes) == originalNotes ? .unchanged : .changed(normalized(notes))
+            contactText: normalized(contactText) == originalContactText.flatMap(normalized) ? .unchanged : .changed(normalized(contactText)),
+            sourceText: normalized(sourceText) == originalSourceText.flatMap(normalized) ? .unchanged : .changed(normalized(sourceText)),
+            notes: normalized(notes) == originalNotes.flatMap(normalized) ? .unchanged : .changed(normalized(notes)),
+            matchScore: normalized(matchScore) == originalAssessment.matchScore.map(String.init) ? .unchanged : .changed(normalized(matchScore))
         )
     }
 
@@ -86,10 +86,11 @@ struct ApplicationChanges: Equatable {
     let nextFollowUp: OptionalFieldChange
     let contactText: OptionalFieldChange
     let sourceText: OptionalFieldChange
-    let rating: OptionalFieldChange
     let notes: OptionalFieldChange
+    var matchScore: OptionalFieldChange = .unchanged
 
-    var isEmpty: Bool {
-        priority == nil && status == nil && stage == .unchanged && nextFollowUp == .unchanged && contactText == .unchanged && sourceText == .unchanged && rating == .unchanged && notes == .unchanged
+    var hasOtherChanges: Bool {
+        !(priority == nil && status == nil && stage == .unchanged && nextFollowUp == .unchanged && contactText == .unchanged && sourceText == .unchanged && notes == .unchanged)
     }
+    var isEmpty: Bool { !hasOtherChanges && matchScore == .unchanged }
 }

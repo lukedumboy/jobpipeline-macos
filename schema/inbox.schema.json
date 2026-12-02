@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "JobPipeline Inbox Schema v1",
+  "type": "object",
+  "required": ["schema_version", "id", "capture_source", "captured_at", "collection_status", "application_id", "posting"],
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "id": { "type": "string", "pattern": "^inbox_[0-9]+$" },
+    "capture_source": { "enum": ["safari_dom", "iphone_ocr"] },
+    "captured_at": { "type": "string", "format": "date-time" },
+    "collection_status": { "enum": ["collected", "reviewed", "dismissed"] },
+    "application_id": { "type": ["string", "null"] },
+    "posting": { "$ref": "application.schema.json#/$defs/posting" }
+  }
+}

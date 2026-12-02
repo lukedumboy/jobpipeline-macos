@@ -1,117 +1,58 @@
 # JobPipeline
 
-JobPipeline is a local-first macOS job-search workspace. It stores user-owned
-project data as JSONL, offers a native SwiftUI interface for applications and
-events, and includes optional local MCP and Safari Web Extension integrations.
+JobPipeline is a local-first, AI-integrated job search workspace for macOS. It brings captured jobs, applications, follow-ups, career information, and AI-assisted work into one user-owned workspace. This is the **v0.2.0 source-only Public Preview**. See the [release notes](docs/RELEASE_NOTES.md).
 
-This is the `v0.1.0` public-preview source release. It is intended for people
-who are comfortable building a macOS app from source.
+## Core features
 
-## Highlights
+- Create, open, close, and restore SQLite workspaces, with a welcome window and recent projects.
+- Review captured jobs in Job Inbox and track applications and events. Inbox records and applications can refer to the same underlying job posting.
+- Keep structured experience, education, skills, and languages in Career Profile. Review matching, scoring, auto-triage, and communication preferences in Job Search Strategy.
+- Create, edit, import, export, and copy multiple Markdown career documents. The editor preserves source text and uses explicit saves.
+- Connect a trusted local MCP client for project queries and controlled writes. The embedded native Safari extension captures the current supported BOSS job page and saves it to Inbox.
+- Use the main app and native Safari extension in English or Simplified Chinese. iPhone Mirroring capture and OCR are available as a preview.
 
-- Native SwiftUI workspace for applications, events, activity, and overview.
-- Application Schema v2 with separate posting, assessment, and tracking data.
-- JSONL project files selected by the user; no app database is required.
-- Safe JSONL writing, conflict checks, draft protection, and file-change
-  watching.
-- Optional local MCP server with job extraction, application creation, update,
-  search, and read tools.
-- Optional Safari Web Extension for user-initiated BOSS job-page capture.
-- Optional Secure MCP Tunnel configuration stored locally, with its runtime key
-  held in macOS Keychain.
+## Architecture
 
-## Requirements
+```mermaid
+flowchart LR
+    UI[SwiftUI workspace] --> Store[ProjectStore and workspace lifecycle]
+    Client[Trusted local MCP client] --> MCP[Node.js MCP server]
+    MCP --> Bridge[Swift App bridge]
+    Bridge --> Store
+    Safari[Native Safari App Extension] --> IPC[Native App Group IPC]
+    IPC --> Store
+    Store --> GRDB[GRDB repositories]
+    GRDB --> DB[(Workspace SQLite)]
+```
 
-- Apple Silicon Mac. The bundled Node runtime and Secure Tunnel runtime in this
-  preview are `darwin-arm64` only.
-- macOS 27.2 or later, and an Xcode release that includes the macOS 27.2 SDK.
-- A personal Apple Developer signing team for the app and Safari extension.
-- Node.js and npm for the initial source-build dependency installation and for
-  supplying the development runtime described below.
+SQLite is the daily data store. The workspace directory contains `data/jobpipeline.sqlite` and `data/storage.json`. Migrations v1–v6 cover workspace data, Career Context, Unified Posting, percentage scoring and career documents. JSONL remains supported by historical migration tooling and synthetic fixtures.
 
-Intel support, notarized builds, and a distributable installer are not part of
-this preview.
+Writes are subject to repository validation, transactions where applicable, project identity checks and Revision checks on supported mutations. Editing views protect unsaved drafts. MCP writes should follow the user's explicit instructions. The app’s internal Bridge token does not authenticate external HTTP clients. Keep workspace files, exports, raw captures and logs private. See [MCP and Safari setup](docs/MCP_AND_SAFARI.md).
 
 ## Build from source
 
-1. Clone this repository and open `JobPipeline.xcodeproj` in Xcode.
-2. In `Integrations/JobPipelineMCP`, run `npm ci` to restore the dependencies
-   intentionally excluded from source control.
-3. Supply an arm64 Node executable at
-   `Integrations/JobPipelineMCP/Runtime/node/bin/node`. For a local development
-   build, create that directory and copy the executable reported by
-   `command -v node`; ensure it remains executable. The original bundled Node
-   binary is intentionally not versioned because it exceeds GitHub's 100 MB
-   single-file limit.
-4. Select your own signing team for both targets.
-5. Replace the placeholder `com.example.JobPipeline` Bundle Identifier prefix
-   consistently with an identifier controlled by your team. The main app and
-   extension identifiers must continue to share the same prefix.
-6. Build and run the `JobPipeline` scheme for macOS.
+1. Use an Apple Silicon Mac with macOS 27.2 or later and Xcode with the macOS 27.2 SDK. Open `JobPipeline.xcodeproj` and allow SwiftPM to resolve the committed GRDB 7.12.0 pin.
+2. Install a compatible arm64 Node.js and npm (Node 26 was used for validation). From the repository root, run:
 
-The project contains the arm64 Secure Tunnel runtime. A Node runtime is supplied
-locally for source builds as described above. Their notices and licenses are
-included under `Integrations/`.
+   ```sh
+   (cd Integrations/JobPipelineMCP && npm ci)
+   mkdir -p Integrations/JobPipelineMCP/Runtime/node/bin
+   install -m 755 "$(command -v node)" Integrations/JobPipelineMCP/Runtime/node/bin/node
+   ```
 
-## Basic use
+   Both restored npm dependencies and the supplied runtime are ignored by Git; Xcode copies them from the integration directory into the app bundle.
+3. In Xcode select a developer team for the app and native extension. Replace the `com.example.JobPipeline` prefix consistently in Target identifiers and bundle lookups. Register an App Group for that team and set the exact same group in both targets’ entitlements and `Shared/NativeJobInboxIPC.swift`. If your team uses a different group naming format, replace the whole App Group value. Use a team and provisioning configuration that support the required App Group entitlement.
+4. Run the `JobPipeline` macOS scheme. In Welcome Window choose **Create a New Project** and select a new or empty folder. The app initializes the SQLite workspace.
 
-JobPipeline opens a user-selected project directory. A project has this shape:
-
-```text
-my-job-project/
-  data/
-    applications.jsonl
-    events.jsonl
-  schema/
-    application.schema.json
-    event.schema.json
-```
-
-Use the fully fictional Schema v2 fixture at
-`Tests/Fixtures/ApplicationSchemaV2Project` as a starting reference. Keep real
-job-search data outside a source repository.
-
-## Optional integrations
-
-- **MCP Server:** the app starts its local server at `127.0.0.1:3333`.
-  Configure a compatible local MCP client only after the app is running.
-- **Safari extension:** enable the embedded extension in Safari, authorize the
-  supported BOSS domains, then use the popup to capture the currently open job
-  page. The extension does not bypass logins, verification, or other site
-  controls.
-- **Secure Tunnel:** configuration is optional. Enter your own Tunnel ID and
-  Runtime API Key in the app; the key is stored in Keychain and is not part of
-  this repository. See [MCP and Safari setup](docs/MCP_AND_SAFARI.md).
-
-## Data and privacy
-
-- JSONL project data is your data and is not bundled with this repository.
-- Do not commit `data/`, exports, diagnostic logs, `.env` files, Keychain
-  exports, or Tunnel credentials.
-- The repository includes only synthetic test fixtures.
+For local regression checks, run `Tools/run-regression.sh targeted SQLiteMigrationFixtureTest CareerContextFixtureTest NativeJobInboxIPCCompatibilityTest mcp`. Tests use synthetic data. See [examples](examples/README.md) for fixture details.
 
 ## Current limitations
 
-- Apple Silicon only.
-- Source builds only; no DMG, notarization, or automatic updater.
-- The 141 MB Node runtime is not stored in Git; source builders provide a
-  compatible arm64 executable at the documented path.
-- Secure Tunnel requires a separately obtained account, Tunnel ID, and Runtime
-  API Key.
-- Safari extraction is page-structure dependent and may be blocked by the
-  website, login requirements, or security verification.
-- This preview does not include CI or a public support SLA.
+- Source only. No signed, notarized installer or Intel runtime is provided.
+- Markdown editing is plain text. Preview, rendering and PDF export are outside this release.
+- Career document create replay is limited to the current App process. After a timeout or restart, read back before retrying.
+- Some registered MCP tools are placeholders or require the legacy Web Extension, which is outside the default app bundle.
+- iPhone Capture requires appropriate macOS permissions and a working iPhone Mirroring connection. Secure Tunnel is optional and requires your own provider configuration.
+- Auto-Triage stores policy and guides MCP-assisted workflows. It does not include a background automatic scoring engine. FTS and RAG are experimental.
 
-## Roadmap
-
-- Intel and broader macOS compatibility.
-- Reproducible release packaging and notarization.
-- More comprehensive public documentation and automated verification.
-
-## License
-
-JobPipeline is available under the [MIT License](LICENSE).
-
-## Contributing and security
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+JobPipeline is available under the [MIT License](LICENSE). Bundled third-party notices and licenses are under [Integrations](Integrations/). See [CONTRIBUTING](CONTRIBUTING.md) and [SECURITY](SECURITY.md).

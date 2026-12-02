@@ -1,6 +1,6 @@
 import Foundation
 
-struct JobEvent: Codable, Identifiable, Hashable {
+nonisolated struct JobEvent: Codable, Identifiable, Hashable {
     let id: String
     let applicationID: String
     let date: String

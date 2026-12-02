@@ -6,6 +6,7 @@ struct MCPServerView: View {
         case rawLogs = "原始日志"
 
         var id: Self { self }
+        var title: LocalizedStringKey { self == .requests ? "mcp.logs.requests" : "mcp.logs.raw" }
     }
 
     private enum RequestOutcome {
@@ -16,10 +17,10 @@ struct MCPServerView: View {
 
         var label: String {
             switch self {
-            case .succeeded: "成功"
-            case .failed: "失败"
-            case .timedOut: "超时"
-            case .unconfirmed: "状态未确认"
+            case .succeeded: String(localized: "mcp.request.succeeded")
+            case .failed: String(localized: "mcp.request.failed")
+            case .timedOut: String(localized: "mcp.request.timedOut")
+            case .unconfirmed: String(localized: "mcp.request.unconfirmed")
             }
         }
 
@@ -42,12 +43,16 @@ struct MCPServerView: View {
 
     private struct RequestRecord: Identifiable {
         let requestID: String
+        let tool: String
         let entries: [MCPServerManager.LogEntry]
         let outcome: RequestOutcome
 
         var id: String { requestID }
         var startedAt: Date { entries.first?.timestamp ?? .distantPast }
         var completedAt: Date? { outcome.terminalEntry?.timestamp }
+        var durationMs: Int? {
+            outcome.terminalEntry?.durationMs ?? entries.compactMap(\.durationMs).last
+        }
     }
 
     @ObservedObject var manager: MCPServerManager
@@ -70,7 +75,13 @@ struct MCPServerView: View {
         return grouped.compactMap { requestID, pairs in
             let requestEntries = pairs.map(\.1).sorted { $0.timestamp < $1.timestamp }
             guard !requestEntries.isEmpty else { return nil }
-            return RequestRecord(requestID: requestID, entries: requestEntries, outcome: requestOutcome(for: requestEntries))
+            let tool = requestEntries.compactMap(\.tool).first ?? "mcp_request"
+            return RequestRecord(
+                requestID: requestID,
+                tool: tool,
+                entries: requestEntries,
+                outcome: requestOutcome(for: requestEntries)
+            )
         }
         .sorted { $0.startedAt > $1.startedAt }
     }
@@ -92,15 +103,15 @@ struct MCPServerView: View {
             }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 0) {
-                    fact("监听地址", manager.address, selectable: true)
+                    fact(String(localized: "mcp.address"), manager.address, selectable: true)
                     fact("PID", manager.processID.map(String.init) ?? "—")
-                    fact("启动时间", manager.runningSince?.formatted(date: .abbreviated, time: .standard) ?? "—")
+                    fact(String(localized: "service.startedAt"), manager.runningSince?.formatted(date: .abbreviated, time: .standard) ?? "—")
                 }
                 VStack(alignment: .leading, spacing: 8) {
-                    fact("监听地址", manager.address, selectable: true)
+                    fact(String(localized: "mcp.address"), manager.address, selectable: true)
                     HStack(spacing: 0) {
                         fact("PID", manager.processID.map(String.init) ?? "—")
-                        fact("启动时间", manager.runningSince?.formatted(date: .abbreviated, time: .standard) ?? "—")
+                        fact(String(localized: "service.startedAt"), manager.runningSince?.formatted(date: .abbreviated, time: .standard) ?? "—")
                     }
                 }
             }
@@ -113,7 +124,7 @@ struct MCPServerView: View {
     private var heading: some View {
         HStack(spacing: 10) {
             Image(systemName: "server.rack").foregroundStyle(.secondary)
-            Text("MCP Server").font(.title2.weight(.semibold))
+            Text("page.mcpServer").font(.title2.weight(.semibold))
             statusBadge
         }
     }
@@ -127,9 +138,9 @@ struct MCPServerView: View {
 
     private var serverActions: some View {
         HStack(spacing: 8) {
-            Button("启动", action: manager.start).disabled(!canStart)
-            Button("停止", action: manager.stop).disabled(!canStop)
-            Button("重启", action: manager.restart).disabled(!canRestart)
+            Button("action.start", action: manager.start).disabled(!canStart)
+            Button("action.stop", action: manager.stop).disabled(!canStop)
+            Button("action.restart", action: manager.restart).disabled(!canRestart)
         }.controlSize(.regular).fixedSize(horizontal: true, vertical: false)
     }
 
@@ -146,9 +157,9 @@ struct MCPServerView: View {
         if case .portOccupied = manager.status {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                Text("端口已由外部进程占用。JobPipeline 无法管理该进程，也无法读取它的日志。").font(.callout)
+                Text("mcp.port.occupiedHelp").font(.callout)
                 Spacer(minLength: 8)
-                Button("复制诊断命令", action: copyPortDiagnostic).controlSize(.small)
+                Button("action.copyDiagnosticCommand", action: copyPortDiagnostic).controlSize(.small)
             }.padding(10).background(.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 7))
         } else if showsStatusDiagnostic, !diagnosticText.isEmpty {
             Text(diagnosticText).font(.callout).foregroundStyle(statusIsError ? .red : .secondary)
@@ -192,10 +203,12 @@ struct MCPServerView: View {
 
     private var toolbarLeading: some View {
         HStack(spacing: 12) {
-            Text("运行记录").font(.headline)
-            Picker("日志视图", selection: $logViewMode) {
+            Text("mcp.logs.activity")
+                .font(.headline)
+                .fixedSize(horizontal: true, vertical: false)
+            Picker("mcp.logs.mode", selection: $logViewMode) {
                 ForEach(LogViewMode.allCases) { mode in
-                    Text(mode.rawValue).tag(mode)
+                    Text(mode.title).tag(mode)
                 }
             }
             .pickerStyle(.segmented)
@@ -208,14 +221,14 @@ struct MCPServerView: View {
     @ViewBuilder private var toolbarActions: some View {
         switch logViewMode {
         case .requests:
-            Button("清空显示", role: .destructive, action: manager.clearDisplayedLogs)
+            Button("action.clearDisplay", role: .destructive, action: manager.clearDisplayedLogs)
                 .disabled(manager.logs.isEmpty)
         case .rawLogs:
             HStack(spacing: 8) {
                 logFilterMenu
-                Toggle("自动滚动", isOn: $autoScroll).toggleStyle(.checkbox)
-                Button("复制全部", action: copyAll).disabled(entries.isEmpty)
-                Button("清空显示", role: .destructive, action: manager.clearDisplayedLogs).disabled(manager.logs.isEmpty)
+                Toggle("logs.autoScroll", isOn: $autoScroll).toggleStyle(.checkbox)
+                Button("action.copyAll", action: copyAll).disabled(entries.isEmpty)
+                Button("action.clearDisplay", role: .destructive, action: manager.clearDisplayedLogs).disabled(manager.logs.isEmpty)
             }
             .fixedSize(horizontal: true, vertical: false)
         }
@@ -224,34 +237,34 @@ struct MCPServerView: View {
     @ViewBuilder private var compactToolbarActions: some View {
         switch logViewMode {
         case .requests:
-            Button("清空显示", role: .destructive, action: manager.clearDisplayedLogs)
+            Button("action.clearDisplay", role: .destructive, action: manager.clearDisplayedLogs)
                 .disabled(manager.logs.isEmpty)
         case .rawLogs:
             Menu {
-                Picker("日志级别", selection: $filter) {
-                    Text("全部").tag(MCPServerManager.LogLevel?.none)
-                    Text("信息").tag(Optional(MCPServerManager.LogLevel.info))
-                    Text("警告").tag(Optional(MCPServerManager.LogLevel.warning))
-                    Text("错误").tag(Optional(MCPServerManager.LogLevel.error))
+                Picker("logs.level", selection: $filter) {
+                    Text("filter.all").tag(MCPServerManager.LogLevel?.none)
+                    Text("logs.level.info").tag(Optional(MCPServerManager.LogLevel.info))
+                    Text("logs.level.warning").tag(Optional(MCPServerManager.LogLevel.warning))
+                    Text("logs.level.error").tag(Optional(MCPServerManager.LogLevel.error))
                 }
                 .pickerStyle(.inline)
                 Divider()
-                Toggle("自动滚动", isOn: $autoScroll)
-                Button("复制全部", action: copyAll).disabled(entries.isEmpty)
-                Button("清空显示", role: .destructive, action: manager.clearDisplayedLogs).disabled(manager.logs.isEmpty)
+                Toggle("logs.autoScroll", isOn: $autoScroll)
+                Button("action.copyAll", action: copyAll).disabled(entries.isEmpty)
+                Button("action.clearDisplay", role: .destructive, action: manager.clearDisplayedLogs).disabled(manager.logs.isEmpty)
             } label: {
-                Label("日志选项", systemImage: "slider.horizontal.3")
+                Label("mcp.logs.options", systemImage: "slider.horizontal.3")
             }
             .fixedSize(horizontal: true, vertical: false)
         }
     }
 
     private var logFilterMenu: some View {
-        Picker("日志级别", selection: $filter) {
-            Text("全部").tag(MCPServerManager.LogLevel?.none)
-            Text("信息").tag(Optional(MCPServerManager.LogLevel.info))
-            Text("警告").tag(Optional(MCPServerManager.LogLevel.warning))
-            Text("错误").tag(Optional(MCPServerManager.LogLevel.error))
+        Picker("logs.level", selection: $filter) {
+            Text("filter.all").tag(MCPServerManager.LogLevel?.none)
+            Text("logs.level.info").tag(Optional(MCPServerManager.LogLevel.info))
+            Text("logs.level.warning").tag(Optional(MCPServerManager.LogLevel.warning))
+            Text("logs.level.error").tag(Optional(MCPServerManager.LogLevel.error))
         }
         .pickerStyle(.menu)
         .labelsHidden()
@@ -302,9 +315,9 @@ struct MCPServerView: View {
     private func requestRow(_ record: RequestRecord) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Image(systemName: "wrench.and.screwdriver")
+                Image(systemName: toolIcon(for: record.tool))
                     .foregroundStyle(.secondary)
-                Text("extract_boss_job").font(.callout.weight(.semibold))
+                Text(record.tool).font(.callout.weight(.semibold))
                 requestOutcomeBadge(record.outcome)
                 Spacer(minLength: 8)
                 Text(record.startedAt.formatted(date: .omitted, time: .standard))
@@ -314,7 +327,7 @@ struct MCPServerView: View {
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
                     .frame(minWidth: 45, alignment: .trailing)
-                Button(expandedRequestIDs.contains(record.requestID) ? "收起" : "详情") {
+                Button(expandedRequestIDs.contains(record.requestID) ? String(localized: "action.collapse") : String(localized: "action.details")) {
                     toggleRequestDetails(record.requestID)
                 }
                 .buttonStyle(.borderless)
@@ -330,11 +343,11 @@ struct MCPServerView: View {
             if expandedRequestIDs.contains(record.requestID) {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        Text("Request ID: \(record.requestID)")
+                        Text(String(localized: "mcp.request.id", defaultValue: "Request ID: \(record.requestID)"))
                             .font(.caption.monospaced())
                             .textSelection(.enabled)
                         Spacer()
-                        Button("复制诊断") { copyRequestDiagnostics(record) }
+                        Button("action.copyDiagnostics") { copyRequestDiagnostics(record) }
                             .controlSize(.mini)
                     }
                     ForEach(record.entries) { entry in
@@ -375,10 +388,10 @@ struct MCPServerView: View {
             HStack(alignment: .firstTextBaseline, spacing: 9) {
                 Text(entry.timestamp.formatted(date: .omitted, time: .standard)).foregroundStyle(.secondary).frame(width: 74, alignment: .leading)
                 Text(entry.level.rawValue.uppercased()).foregroundStyle(color(entry.level)).frame(width: 54, alignment: .leading)
-                Text(logSource(for: entry)).foregroundStyle(.secondary).frame(width: 92, alignment: .leading).lineLimit(1)
+                Text(logSourceLabel(for: entry)).foregroundStyle(.secondary).frame(width: 92, alignment: .leading).lineLimit(1)
                 Text(logSummary(for: entry)).lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 4)
-                Button(expandedLogEntries.contains(entry.id) ? "收起" : "详情") {
+                Button(expandedLogEntries.contains(entry.id) ? String(localized: "action.collapse") : String(localized: "action.details")) {
                     toggleLogDetails(entry.id)
                 }
                 .buttonStyle(.borderless)
@@ -398,16 +411,16 @@ struct MCPServerView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var emptyTitle: String { switch manager.status { case .stopped: "服务尚未启动"; case .portOccupied: "无法读取外部服务日志"; case .running: "等待 MCP Server 日志输出"; case .error: "MCP Server 出现错误"; case .starting: "正在启动 MCP Server"; case .stopping: "正在停止 MCP Server" } }
-    private var emptyDescription: String { switch manager.status { case .stopped: "启动服务后，JobPipeline 启动的 MCP Server 输出将显示在这里。"; case .portOccupied: "127.0.0.1:3333 正由其他进程使用；JobPipeline 不会读取该进程的 stdout 或 stderr。"; case .running: "服务已就绪。调用 /health 或 MCP 工具后，新日志会实时显示。"; case let .error(message): message; case .starting: "正在等待本地服务通过健康检查。"; case .stopping: "正在结束由 JobPipeline 启动的 MCP Server。" } }
+    private var emptyTitle: String { switch manager.status { case .stopped: String(localized: "mcp.empty.stopped"); case .portOccupied: String(localized: "mcp.empty.external"); case .running: String(localized: "mcp.empty.waiting"); case .error: String(localized: "mcp.empty.error"); case .starting: String(localized: "mcp.empty.starting"); case .stopping: String(localized: "mcp.empty.stopping") } }
+    private var emptyDescription: String { switch manager.status { case .stopped: String(localized: "mcp.empty.stoppedHelp"); case .portOccupied: String(localized: "mcp.empty.externalHelp"); case .running: String(localized: "mcp.empty.waitingHelp"); case let .error(message): message; case .starting: String(localized: "mcp.empty.startingHelp"); case .stopping: String(localized: "mcp.empty.stoppingHelp") } }
     private var emptySymbol: String { switch manager.status { case .portOccupied, .error: "exclamationmark.triangle"; case .running: "text.line.first.and.arrowtriangle.forward"; case .stopped: "power"; case .starting, .stopping: "arrow.triangle.2.circlepath" } }
     private var requestEmptyTitle: String {
-        if case .running = manager.status { return "服务已就绪" }
-        return "尚无 MCP 工具请求"
+        if case .running = manager.status { return String(localized: "mcp.request.ready") }
+        return String(localized: "mcp.request.empty")
     }
     private var requestEmptyDescription: String {
-        if case .running = manager.status { return "MCP Server 正在运行，等待工具请求。Safari Probe 仅保留在原始日志中。" }
-        return "调用 extract_boss_job 后，请求摘要会显示在这里。Safari Probe 仅保留在原始日志中。"
+        if case .running = manager.status { return String(localized: "mcp.request.readyHelp") }
+        return String(localized: "mcp.request.emptyHelp")
     }
     private var requestEmptySymbol: String {
         if case .running = manager.status { return "checkmark.circle" }
@@ -416,7 +429,7 @@ struct MCPServerView: View {
     private var canStart: Bool { switch manager.status { case .stopped, .error, .portOccupied: true; default: false } }
     private var canStop: Bool { manager.processID != nil }
     private var canRestart: Bool { manager.processID != nil }
-    private var statusText: String { switch manager.status { case .stopped: "Stopped"; case .starting: "Starting"; case .running: "Running"; case .stopping: "Stopping"; case .portOccupied: "Port Occupied"; case .error: "Error" } }
+    private var statusText: String { switch manager.status { case .stopped: String(localized: "service.status.stopped"); case .starting: String(localized: "service.status.starting"); case .running: String(localized: "service.status.running"); case .stopping: String(localized: "service.status.stopping"); case .portOccupied: String(localized: "service.status.portOccupied"); case .error: String(localized: "service.status.error") } }
     private var statusSymbol: String { switch manager.status { case .running: "checkmark.circle.fill"; case .portOccupied, .error: "exclamationmark.triangle.fill"; case .starting, .stopping: "arrow.triangle.2.circlepath"; case .stopped: "stop.circle" } }
     private var statusColor: Color { switch manager.status { case .running: .green; case .portOccupied: .orange; case .error: .red; case .stopped, .starting, .stopping: .secondary } }
     private var statusIsError: Bool { if case .error = manager.status { return true }; return false }
@@ -428,33 +441,95 @@ struct MCPServerView: View {
         if entry.text.hasPrefix("[lifecycle ") { return "Lifecycle" }
         return "Server"
     }
+    private func logSourceLabel(for entry: MCPServerManager.LogEntry) -> String {
+        switch logSource(for: entry) {
+        case "Request": String(localized: "mcp.log.source.request")
+        case "Lifecycle": String(localized: "mcp.log.source.lifecycle")
+        default: String(localized: "mcp.log.source.server")
+        }
+    }
     private func logSummary(for entry: MCPServerManager.LogEntry) -> String {
         guard entry.text.hasPrefix("[lifecycle "), let range = entry.text.range(of: "] ") else {
             return entry.text.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
         }
         let event = String(entry.text[range.upperBound...])
         switch event {
-        case "start entered", "start task.run succeeded": return "MCP Server starting"
-        case "restart entered", "restart marked pending; requesting stop": return "Restart requested"
-        case "stop entered", "stop requesting stdin writer close", "stop request completed": return "Stopping MCP Server"
-        case "terminationHandler main-thread cleanup completed": return "Previous process terminated"
-        case "terminationHandler calling start for pending restart": return "Starting new MCP Server"
+        case "start entered", "start task.run succeeded": return String(localized: "mcp.log.starting")
+        case "restart entered", "restart marked pending; requesting stop": return String(localized: "mcp.log.restart")
+        case "stop entered", "stop requesting stdin writer close", "stop request completed": return String(localized: "mcp.empty.stopping")
+        case "terminationHandler main-thread cleanup completed": return String(localized: "mcp.log.terminated")
+        case "terminationHandler calling start for pending restart": return String(localized: "mcp.log.startingNew")
         default: return event
         }
     }
 
+    private func toolIcon(for tool: String) -> String {
+        switch tool {
+        case "extract_boss_job":
+            return "safari"
+        case "list_inbox_items", "get_inbox_item", "delete_inbox_items", "convert_inbox_to_application":
+            return "tray"
+        case "create_application", "update_application", "get_application", "search_applications":
+            return "briefcase"
+        case "capture_current_iphone_frame", "capture_current_iphone_page", "start_iphone_page_capture", "get_iphone_capture_result":
+            return "iphone"
+        case "ping_jobpipeline":
+            return "network"
+        case "get_jobpipeline_schema":
+            return "curlybraces"
+        default:
+            return "wrench.and.screwdriver"
+        }
+    }
+
+    private func toolSuccessSummary(for tool: String) -> String {
+        switch tool {
+        case "extract_boss_job":
+            return String(localized: "mcp.summary.extract")
+        case "list_inbox_items":
+            return String(localized: "mcp.summary.listInbox")
+        case "get_inbox_item":
+            return String(localized: "mcp.summary.readInbox")
+        case "delete_inbox_items":
+            return String(localized: "mcp.summary.deleteInbox")
+        case "convert_inbox_to_application":
+            return String(localized: "mcp.summary.convertInbox")
+        case "create_application":
+            return String(localized: "mcp.summary.createApplication")
+        case "update_application":
+            return String(localized: "mcp.summary.updateApplication")
+        case "get_application":
+            return String(localized: "mcp.summary.getApplication")
+        case "search_applications":
+            return String(localized: "mcp.summary.searchApplications")
+        case "capture_current_iphone_frame":
+            return String(localized: "mcp.summary.captureFrame")
+        case "capture_current_iphone_page":
+            return String(localized: "mcp.summary.capturePage")
+        case "start_iphone_page_capture":
+            return String(localized: "mcp.summary.beginCapture")
+        case "get_iphone_capture_result":
+            return String(localized: "mcp.summary.captureResult")
+        case "ping_jobpipeline":
+            return String(localized: "mcp.summary.pong")
+        case "get_jobpipeline_schema":
+            return String(localized: "mcp.summary.schema")
+        default:
+            return String(localized: "mcp.summary.success")
+        }
+    }
+
     private func requestOutcome(for entries: [MCPServerManager.LogEntry]) -> RequestOutcome {
-        if let entry = entries.last(where: { $0.text.contains("result_received success") }) {
-            return .succeeded(entry)
-        }
-        if let entry = entries.last(where: { $0.text.contains("result_received failure") }) {
-            return .failed(entry)
-        }
-        if let entry = entries.last(where: { $0.text.contains("native_dispatch_failed") }) {
-            return .failed(entry)
-        }
-        if let entry = entries.last(where: { $0.text.hasSuffix(" timeout") || $0.text.contains("] timeout") }) {
-            return .timedOut(entry)
+        for entry in entries.reversed() {
+            if entry.status == .timeout || entry.text.hasSuffix(" timeout") || entry.text.contains("] timeout") {
+                return .timedOut(entry)
+            }
+            if entry.status == .failure || entry.text.contains("result_received failure") || entry.text.contains("native_dispatch_failed") {
+                return .failed(entry)
+            }
+            if entry.status == .success || entry.text.contains("result_received success") {
+                return .succeeded(entry)
+            }
         }
         return .unconfirmed
     }
@@ -462,25 +537,35 @@ struct MCPServerView: View {
     private func requestSummary(for record: RequestRecord) -> String {
         switch record.outcome {
         case .succeeded:
-            return "Safari 已返回岗位提取结果。"
+            return toolSuccessSummary(for: record.tool)
         case let .failed(entry):
             return requestStageText(entry, requestID: record.requestID)
         case let .timedOut(entry):
             return requestStageText(entry, requestID: record.requestID)
         case .unconfirmed:
-            return record.entries.last.map { requestStageText($0, requestID: record.requestID) } ?? "尚未收到可确认的完成状态。"
+            return record.entries.last.map { requestStageText($0, requestID: record.requestID) } ?? String(localized: "mcp.summary.unconfirmed")
         }
     }
 
     private func requestStageText(_ entry: MCPServerManager.LogEntry, requestID: String) -> String {
-        let prefix = "[extract:\(requestID)]"
-        let text = entry.text.hasPrefix(prefix) ? String(entry.text.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces) : entry.text
+        var text = entry.text
+        if text.hasPrefix("["), let closingIndex = text.firstIndex(of: "]") {
+            let nextIndex = text.index(after: closingIndex)
+            text = String(text[nextIndex...]).trimmingCharacters(in: .whitespaces)
+        }
         return text.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
     }
 
     private func requestDuration(for record: RequestRecord) -> String {
+        if let durationMs = record.durationMs {
+            if durationMs < 1000 {
+                return Duration.milliseconds(durationMs).formatted(.units(allowed: [.milliseconds], width: .abbreviated))
+            } else {
+                return Duration.milliseconds(durationMs).formatted(.units(allowed: [.seconds], width: .abbreviated, fractionalPart: .show(length: 1)))
+            }
+        }
         guard let completedAt = record.completedAt else { return "—" }
-        return String(format: "%.1fs", max(0, completedAt.timeIntervalSince(record.startedAt)))
+        return Duration.seconds(max(0, completedAt.timeIntervalSince(record.startedAt))).formatted(.units(allowed: [.seconds], width: .abbreviated, fractionalPart: .show(length: 1)))
     }
 
     private func toggleLogDetails(_ id: UUID) {

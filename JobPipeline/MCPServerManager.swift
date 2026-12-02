@@ -6,7 +6,49 @@ import Foundation
 final class MCPServerManager: ObservableObject {
     enum Status: Equatable { case stopped, starting, running, stopping, error(String), portOccupied }
     enum LogLevel: String, CaseIterable { case info = "Info", warning = "Warning", error = "Error" }
-    struct LogEntry: Identifiable { let id = UUID(); let timestamp = Date(); let level: LogLevel; let text: String; let requestID: String? }
+    enum RequestStatus: String, CaseIterable, Equatable {
+        case queued
+        case claimed
+        case running
+        case success
+        case failure
+        case timeout
+        case unconfirmed
+    }
+
+    struct LogEntry: Identifiable, Equatable {
+        let id: UUID
+        let timestamp: Date
+        let level: LogLevel
+        let text: String
+        let requestID: String?
+        let tool: String?
+        let stage: String?
+        let status: RequestStatus?
+        let durationMs: Int?
+
+        init(
+            id: UUID = UUID(),
+            timestamp: Date = Date(),
+            level: LogLevel,
+            text: String,
+            requestID: String? = nil,
+            tool: String? = nil,
+            stage: String? = nil,
+            status: RequestStatus? = nil,
+            durationMs: Int? = nil
+        ) {
+            self.id = id
+            self.timestamp = timestamp
+            self.level = level
+            self.text = text
+            self.requestID = requestID
+            self.tool = tool
+            self.stage = stage
+            self.status = status
+            self.durationMs = durationMs
+        }
+    }
 
     @Published private(set) var status: Status = .stopped
     @Published private(set) var detail = ""
@@ -33,10 +75,10 @@ final class MCPServerManager: ObservableObject {
         guard let resources = Bundle.main.resourceURL?.appending(path: "JobPipelineMCP"),
               FileManager.default.isExecutableFile(atPath: resources.appending(path: "Runtime/node/bin/node").path(percentEncoded: false)) else {
             appendLifecycleDiagnostic("start returned early: bundled Node runtime is unavailable")
-            status = .error("未找到内置 Node runtime。"); return
+            status = .error(String(localized: "mcp.error.nodeMissing")); return
         }
         let server = resources.appending(path: "server.js")
-        guard FileManager.default.fileExists(atPath: server.path(percentEncoded: false)) else { appendLifecycleDiagnostic("start returned early: bundled server.js is unavailable"); status = .error("未找到内置 MCP Server。"); return }
+        guard FileManager.default.fileExists(atPath: server.path(percentEncoded: false)) else { appendLifecycleDiagnostic("start returned early: bundled server.js is unavailable"); status = .error(String(localized: "mcp.error.serverMissing")); return }
         let task = Process()
         task.executableURL = resources.appending(path: "Runtime/node/bin/node")
         task.arguments = [server.path(percentEncoded: false)]
@@ -69,7 +111,7 @@ final class MCPServerManager: ObservableObject {
                 self?.closeManagedStandardInput()
                 output.fileHandleForReading.readabilityHandler = nil
                 if self?.intentionalStop == true { self?.status = .stopped; self?.detail = "已停止。" }
-                else { self?.status = .error("MCP Server 意外退出（状态码 \(terminated.terminationStatus)）。") }
+                else { self?.status = .error(String(localized: "mcp.error.exited", defaultValue: "MCP Server exited unexpectedly (status: \(Int(terminated.terminationStatus))).")) }
                 let shouldRestart = self?.pendingRestart == true
                 if shouldRestart {
                     self?.pendingRestart = false
@@ -90,7 +132,7 @@ final class MCPServerManager: ObservableObject {
             appendLifecycleDiagnostic("start task.run failed: \(error.localizedDescription)", observedProcess: task)
             closeManagedStandardInput()
             process = nil
-            status = .error("无法启动 MCP Server：\(error.localizedDescription)")
+            status = .error(String(localized: "mcp.error.launch", defaultValue: "Could not start MCP Server: \(error.localizedDescription)"))
         }
     }
 
@@ -151,9 +193,16 @@ final class MCPServerManager: ObservableObject {
         for line in lines.dropLast() where !line.isEmpty {
             let sanitized = sanitize(line)
             let level = logLevel(for: sanitized)
-            let range = sanitized.range(of: #"\[extract:([^\]]+)\]"#, options: .regularExpression)
-            let requestID = range.map { String(sanitized[$0]).dropFirst("[extract:".count).dropLast() }.map(String.init)
-            logs.append(LogEntry(level: level, text: sanitized, requestID: requestID))
+            let parsed = MCPLogLineParser.parse(line: sanitized)
+            logs.append(LogEntry(
+                level: level,
+                text: sanitized,
+                requestID: parsed.requestID,
+                tool: parsed.tool,
+                stage: parsed.stage,
+                status: parsed.status,
+                durationMs: parsed.durationMs
+            ))
             detail = sanitized
         }
         if logs.count > 1_000 { logs.removeFirst(logs.count - 1_000) }
@@ -162,17 +211,25 @@ final class MCPServerManager: ObservableObject {
     private func logLevel(for line: String) -> LogLevel {
         let lower = line.lowercased()
 
-        if lower.contains("level=error") { return .error }
-        if lower.contains("level=warn") || lower.contains("level=warning") { return .warning }
+        if lower.contains("level=error") ||
+            lower.contains("status=failed") ||
+            lower.contains("status=error") {
+            return .error
+        }
+        if lower.contains("level=warn") || lower.contains("level=warning") || lower.contains("status=timeout") {
+            return .warning
+        }
         if lower.contains("level=info") || lower.contains("level=debug") { return .info }
 
         if lower.contains("native_dispatch_failed") ||
             lower.contains("result_received failure") ||
-            lower.contains("extraction_failed") {
+            lower.contains("extraction_failed") ||
+            lower.contains(" failed") ||
+            lower.hasSuffix(" failed") {
             return .error
         }
         if lower.contains("native_dispatched") { return .info }
-        if lower.hasSuffix(" timeout") || lower.contains("] timeout") { return .warning }
+        if lower.contains("timeout") || lower.contains("timed out") { return .warning }
 
         if lower.hasPrefix("mcp request failed:") ||
             lower.hasPrefix("http request failed:") ||
@@ -196,7 +253,7 @@ final class MCPServerManager: ObservableObject {
                 try? await Task.sleep(for: .milliseconds(200))
             }
             guard task.isRunning else { return }
-            self?.intentionalStop = true; task.terminate(); self?.status = .error("MCP Server 未在预期时间内就绪。")
+            self?.intentionalStop = true; task.terminate(); self?.status = .error(String(localized: "mcp.error.healthTimeout"))
         }
     }
 
@@ -212,5 +269,251 @@ final class MCPServerManager: ObservableObject {
         guard fd >= 0 else { return false }; defer { close(fd) }
         var address = sockaddr_in(); address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size); address.sin_family = sa_family_t(AF_INET); address.sin_port = in_port_t(3333).bigEndian; address.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
         return withUnsafePointer(to: &address) { pointer in pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0 } }
+    }
+}
+
+struct MCPParsedLog: Equatable {
+    let requestID: String?
+    let tool: String?
+    let stage: String?
+    let status: MCPServerManager.RequestStatus?
+    let durationMs: Int?
+}
+
+enum MCPLogLineParser {
+    private static let unifiedRegex = try? NSRegularExpression(
+        pattern: #"^\[mcp:([a-zA-Z0-9_-]+):([^\]]+)\](?:\s+(.*))?$"#
+    )
+    private static let extractRegex = try? NSRegularExpression(
+        pattern: #"^\[extract:([^\]]+)\](?:\s+(.*))?$"#
+    )
+    private static let createRegex = try? NSRegularExpression(
+        pattern: #"^\[create:([^\]]+)\](?:\s+(.*))?$"#
+    )
+    private static let readRegex = try? NSRegularExpression(
+        pattern: #"^\[read:([^\]]+)\](?:\s+(.*))?$"#
+    )
+    private static let frameRegex = try? NSRegularExpression(
+        pattern: #"^\[iphone-frame:([^\]]+)\](?:\s+(.*))?$"#
+    )
+    private static let pageRegex = try? NSRegularExpression(
+        pattern: #"^\[iphone-page:([^\]]+)\](?:\s+(.*))?$"#
+    )
+
+    static func parse(line: String) -> MCPParsedLog {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+
+        // 1. Unified format: [mcp:tool:id] ...
+        if let match = matchRegex(unifiedRegex, in: trimmed) {
+            let tool = match[1]
+            let requestID = match[2]
+            let remainder = match.count > 3 ? match[3] : ""
+            let stage = remainder.components(separatedBy: .whitespaces).first?.trimmingCharacters(in: .whitespaces)
+            let status = parseStatus(from: remainder, stage: stage)
+            let durationMs = parseDurationMs(from: remainder)
+            return MCPParsedLog(requestID: requestID, tool: tool, stage: stage, status: status, durationMs: durationMs)
+        }
+
+        // 2. Legacy [extract:id]
+        if let match = matchRegex(extractRegex, in: trimmed) {
+            let requestID = match[1]
+            let remainder = match.count > 2 ? match[2] : ""
+            let stage = remainder.components(separatedBy: .whitespaces).first?.trimmingCharacters(in: .whitespaces)
+            let status = parseLegacyExtractStatus(remainder: remainder)
+            return MCPParsedLog(requestID: requestID, tool: "extract_boss_job", stage: stage, status: status, durationMs: nil)
+        }
+
+        // 3. Legacy [create:id]
+        if let match = matchRegex(createRegex, in: trimmed) {
+            let requestID = match[1]
+            let remainder = match.count > 2 ? match[2] : ""
+            let tool = parseLegacyCreateTool(remainder: remainder)
+            let stage = remainder.components(separatedBy: .whitespaces).first?.trimmingCharacters(in: .whitespaces)
+            let status = parseLegacyCreateStatus(remainder: remainder)
+            return MCPParsedLog(requestID: requestID, tool: tool, stage: stage, status: status, durationMs: nil)
+        }
+
+        // 4. Legacy [read:id]
+        if let match = matchRegex(readRegex, in: trimmed) {
+            let requestID = match[1]
+            let remainder = match.count > 2 ? match[2] : ""
+            let tool = parseLegacyReadTool(remainder: remainder)
+            let stage = remainder.components(separatedBy: .whitespaces).first?.trimmingCharacters(in: .whitespaces)
+            let status = parseLegacyReadStatus(remainder: remainder)
+            return MCPParsedLog(requestID: requestID, tool: tool, stage: stage, status: status, durationMs: nil)
+        }
+
+        // 5. Legacy [iphone-frame:id]
+        if let match = matchRegex(frameRegex, in: trimmed) {
+            let requestID = match[1]
+            let remainder = match.count > 2 ? match[2] : ""
+            let stage = remainder.components(separatedBy: .whitespaces).first?.trimmingCharacters(in: .whitespaces)
+            let status = parseLegacyMirroringStatus(remainder: remainder)
+            return MCPParsedLog(requestID: requestID, tool: "capture_current_iphone_frame", stage: stage, status: status, durationMs: nil)
+        }
+
+        // 6. Legacy [iphone-page:id]
+        if let match = matchRegex(pageRegex, in: trimmed) {
+            let requestID = match[1]
+            let remainder = match.count > 2 ? match[2] : ""
+            let stage = remainder.components(separatedBy: .whitespaces).first?.trimmingCharacters(in: .whitespaces)
+            let status = parseLegacyMirroringStatus(remainder: remainder)
+            return MCPParsedLog(requestID: requestID, tool: "capture_current_iphone_page", stage: stage, status: status, durationMs: nil)
+        }
+
+        // 7. Safari Probe or anything else: excluded from requestRecords
+        return MCPParsedLog(requestID: nil, tool: nil, stage: nil, status: nil, durationMs: nil)
+    }
+
+    private static func matchRegex(_ regex: NSRegularExpression?, in text: String) -> [String]? {
+        guard let regex else { return nil }
+        let nsString = text as NSString
+        guard let result = regex.firstMatch(in: text, range: NSRange(location: 0, length: nsString.length)) else {
+            return nil
+        }
+        var groups: [String] = []
+        for i in 0..<result.numberOfRanges {
+            let r = result.range(at: i)
+            if r.location != NSNotFound {
+                groups.append(nsString.substring(with: r))
+            } else {
+                groups.append("")
+            }
+        }
+        return groups
+    }
+
+    private static func parseStatus(from text: String, stage: String?) -> MCPServerManager.RequestStatus {
+        let lower = text.lowercased()
+        if lower.contains("status=success") || lower.contains("status=completed") {
+            return .success
+        }
+        if lower.contains("status=failed") || lower.contains("status=error") {
+            return .failure
+        }
+        if lower.contains("status=timeout") {
+            return .timeout
+        }
+        if lower.contains("status=queued") {
+            return .queued
+        }
+        if lower.contains("status=claimed") {
+            return .claimed
+        }
+        if lower.contains("status=running") {
+            return .running
+        }
+
+        switch stage?.lowercased() {
+        case "completed": return .success
+        case "failed": return .failure
+        case "timeout": return .timeout
+        case "queued": return .queued
+        case "claimed": return .claimed
+        default: return .running
+        }
+    }
+
+    private static func parseDurationMs(from text: String) -> Int? {
+        guard let range = text.range(of: #"elapsed_ms=(\d+)"#, options: .regularExpression) else { return nil }
+        let token = text[range].dropFirst("elapsed_ms=".count)
+        return Int(token)
+    }
+
+    private static func parseLegacyExtractStatus(remainder: String) -> MCPServerManager.RequestStatus {
+        let lower = remainder.lowercased()
+        if lower.contains("result_received success") || lower == "completed" || lower.hasSuffix(" completed") {
+            return .success
+        }
+        if lower.contains("result_received failure") || lower.contains("native_dispatch_failed") || lower.contains("failed") {
+            return .failure
+        }
+        if lower.contains("timeout") {
+            return .timeout
+        }
+        if lower.contains("queued") {
+            return .queued
+        }
+        if lower.contains("claimed") {
+            return .claimed
+        }
+        return .running
+    }
+
+    private static func parseLegacyCreateTool(remainder: String) -> String {
+        let lower = remainder.lowercased()
+        if lower.contains("inbox_deletion") { return "delete_inbox_items" }
+        if lower.contains("conversion") { return "convert_inbox_to_application" }
+        if lower.contains("update") { return "update_application" }
+        return "create_application"
+    }
+
+    private static func parseLegacyCreateStatus(remainder: String) -> MCPServerManager.RequestStatus {
+        let lower = remainder.lowercased()
+        if lower.contains("completed success") || lower.contains("update_completed") || lower.contains("conversion_completed") || lower.contains("inbox_deletion_completed") || (lower.contains("completed") && !lower.contains("failed")) {
+            return .success
+        }
+        if lower.contains("failed") {
+            return .failure
+        }
+        if lower.contains("timeout") {
+            return .timeout
+        }
+        if lower.contains("queued") {
+            return .queued
+        }
+        if lower.contains("claimed") {
+            return .claimed
+        }
+        return .running
+    }
+
+    private static func parseLegacyReadTool(remainder: String) -> String? {
+        let lower = remainder.lowercased()
+        if lower.contains("search_applications") { return "search_applications" }
+        if lower.contains("get_application") { return "get_application" }
+        if lower.contains("list_inbox_items") { return "list_inbox_items" }
+        if lower.contains("get_inbox_item") { return "get_inbox_item" }
+        return nil
+    }
+
+    private static func parseLegacyReadStatus(remainder: String) -> MCPServerManager.RequestStatus {
+        let lower = remainder.lowercased()
+        if lower.contains("completed success") || (lower.contains("completed") && !lower.contains("failed")) {
+            return .success
+        }
+        if lower.contains("failed") {
+            return .failure
+        }
+        if lower.contains("timeout") {
+            return .timeout
+        }
+        if lower.contains("queued") {
+            return .queued
+        }
+        if lower.contains("claimed") {
+            return .claimed
+        }
+        return .running
+    }
+
+    private static func parseLegacyMirroringStatus(remainder: String) -> MCPServerManager.RequestStatus {
+        let lower = remainder.lowercased()
+        if lower.contains("completed") && !lower.contains("failed") {
+            return .success
+        }
+        if lower.contains("failed") {
+            return .failure
+        }
+        if lower.contains("timeout") {
+            return .timeout
+        }
+        if lower.contains("queued") {
+            return .queued
+        }
+        if lower.contains("claimed") {
+            return .claimed
+        }
+        return .running
     }
 }

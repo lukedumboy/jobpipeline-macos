@@ -5,27 +5,33 @@ enum ProjectError: LocalizedError, Equatable {
     case jsonlDecoding(file: String, line: Int, description: String)
     case unreadableFile(String)
     case inaccessibleProject
+    case workspaceUnavailable
+    case storageConfiguration(String)
 
     var errorDescription: String? {
         switch self {
         case .invalidProject:
-            return "这个目录不是有效的 Job Pipeline 项目。"
+            return String(localized: "error.project.invalid")
         case let .jsonlDecoding(file, line, _):
-            return "\(file) 第 \(line) 行无法解析。"
+            return String(localized: "error.project.jsonlLine", defaultValue: "Could not parse \(file) at line \(line).")
         case let .unreadableFile(file):
-            return "无法读取 \(file)。"
+            return String(localized: "error.project.unreadableFile", defaultValue: "Could not read \(file).")
         case .inaccessibleProject:
-            return "上次使用的项目目录无法访问，请重新选择。"
+            return String(localized: "error.project.inaccessible")
+        case .workspaceUnavailable:
+            return String(localized: "workspace.unavailable", defaultValue: "The workspace is unavailable. Restore it at its original location or reopen it in JobPipeline.")
+        case let .storageConfiguration(message):
+            return String(localized: "error.project.storage", defaultValue: "Invalid project storage configuration: \(message)")
         }
     }
 
     var recoveryDescription: String? {
         switch self {
         case let .invalidProject(missing):
-            return "缺少：\n" + missing.map { "• \($0)" }.joined(separator: "\n")
+            return String(localized: "error.project.missingFiles") + "\n" + missing.map { "• \($0)" }.joined(separator: "\n")
         case let .jsonlDecoding(_, _, description):
             return description
-        case .unreadableFile, .inaccessibleProject:
+        case .unreadableFile, .inaccessibleProject, .workspaceUnavailable, .storageConfiguration:
             return nil
         }
     }

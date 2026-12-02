@@ -50,19 +50,17 @@
 
             <section class="capture-actions" aria-label="复制操作">
                 <button id="copy" class="primary-button" type="button" disabled>复制岗位信息</button>
-                <button id="copy-json" class="secondary-button" type="button" disabled>复制原始 JSON</button>
             </section>
         </div>
 
         <details id="developer-tools" class="developer-tools">
-            <summary>开发者工具</summary>
-            <p>仅在你主动操作时读取当前页面公开 DOM、Meta 与结构化数据摘要。</p>
+            <summary>高级选项</summary>
             <div class="developer-actions">
-                <button id="inspect" class="secondary-button" type="button">探查当前页面</button>
-                <button id="copy-report" class="secondary-button" type="button" disabled>复制探查报告</button>
-                <button id="export-report" class="secondary-button" type="button" disabled>导出检查 JSON</button>
+                <button id="copy-json" class="secondary-button" type="button" disabled>复制原始 JSON</button>
+                <button id="export-raw-dom" class="secondary-button" type="button">导出完整 RAW DOM</button>
+                <button id="copy-raw-dom" class="secondary-button" type="button">复制完整 RAW DOM</button>
+                <button id="copy-diagnostics" class="secondary-button" type="button">复制诊断日志</button>
             </div>
-            <textarea id="inspection-output" readonly hidden placeholder="探查报告会显示在这里。"></textarea>
         </details>
     </main>
 </body>

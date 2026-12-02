@@ -1,5 +1,6 @@
 import Foundation
 
+/// Reads historical JSONL for import and migration validation.
 struct ProjectLoader {
     func load(rootURL: URL) throws -> JobProject {
         try ProjectValidator.validate(rootURL: rootURL)
@@ -11,7 +12,16 @@ struct ProjectLoader {
             at: rootURL.appendingPathComponent("data/events.jsonl"),
             as: JobEvent.self
         )
-        return JobProject(rootURL: rootURL, applications: applications, events: events)
+        let inboxURL = rootURL.appendingPathComponent("data/inbox.jsonl")
+        let inboxItems: [JobInboxItem]
+        if FileManager.default.fileExists(atPath: inboxURL.path(percentEncoded: false)) {
+            inboxItems = try decodeJSONLines(at: inboxURL, as: JobInboxItem.self)
+        } else {
+            // Inbox was introduced after the initial project layout. Its absence
+            // must never invalidate an existing Applications/Events project.
+            inboxItems = []
+        }
+        return JobProject(rootURL: rootURL, applications: applications, events: events, inboxItems: inboxItems)
     }
 
     private func decodeJSONLines<T: Decodable>(at url: URL, as type: T.Type) throws -> [T] {

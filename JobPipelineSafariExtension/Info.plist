@@ -9,5 +9,7 @@
 		<key>NSExtensionPrincipalClass</key>
 		<string>$(PRODUCT_MODULE_NAME).SafariWebExtensionHandler</string>
 	</dict>
+	<key>NSHumanReadableDescription</key>
+	<string>Extracts BOSS job details through Safari for JobPipeline and connected tools.</string>
 </dict>
 </plist>

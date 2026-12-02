@@ -30,13 +30,13 @@ struct SecureTunnelView: View {
             if tunnelIDDraft.isEmpty { tunnelIDDraft = configuration.tunnelID }
             configurationExpanded = !configuration.isConfigured
         }
-        .alert("Tunnel 配置无法保存", isPresented: Binding(get: { configurationError != nil }, set: { if !$0 { configurationError = nil } })) {
-            Button("好", role: .cancel) { configurationError = nil }
-        } message: { Text(configurationError ?? "未知错误") }
-        .confirmationDialog("删除本地 Tunnel 凭证？", isPresented: $showDeleteConfirmation) {
-            Button("删除本地凭证", role: .destructive, action: deleteConfiguration)
-            Button("取消", role: .cancel) {}
-        } message: { Text("这会停止当前 Tunnel，并删除本机保存的 Tunnel ID 和 Runtime API Key。") }
+        .alert("tunnel.configuration.saveFailed", isPresented: Binding(get: { configurationError != nil }, set: { if !$0 { configurationError = nil } })) {
+            Button("action.ok", role: .cancel) { configurationError = nil }
+        } message: { Text(configurationError ?? String(localized: "error.unknown")) }
+        .confirmationDialog("tunnel.configuration.deleteTitle", isPresented: $showDeleteConfirmation) {
+            Button("tunnel.configuration.delete", role: .destructive, action: deleteConfiguration)
+            Button("action.cancel", role: .cancel) {}
+        } message: { Text("tunnel.configuration.deleteMessage") }
     }
 
     private var connectionControl: some View {
@@ -47,17 +47,17 @@ struct SecureTunnelView: View {
             }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 0) {
-                    fact("Tunnel ID", maskedTunnelID, selectable: true)
-                    fact("Runtime", "v\(manager.runtimeVersion)")
-                    fact("管理端口", manager.managementAddress, selectable: true)
+                    fact(String(localized: "tunnel.configuration.id"), maskedTunnelID, selectable: true)
+                    fact(String(localized: "tunnel.runtime"), "v\(manager.runtimeVersion)")
+                    fact(String(localized: "tunnel.managementPort"), manager.managementAddress, selectable: true)
                     fact("PID", manager.processID.map(String.init) ?? "—")
-                    fact("启动时间", manager.runningSince?.formatted(date: .abbreviated, time: .standard) ?? "—")
-                    fact("最近连接", manager.lastConnectedAt?.formatted(date: .abbreviated, time: .standard) ?? "—")
+                    fact(String(localized: "service.startedAt"), manager.runningSince?.formatted(date: .abbreviated, time: .standard) ?? "—")
+                    fact(String(localized: "tunnel.lastConnected"), manager.lastConnectedAt?.formatted(date: .abbreviated, time: .standard) ?? "—")
                 }
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 0) { fact("Tunnel ID", maskedTunnelID, selectable: true); fact("Runtime", "v\(manager.runtimeVersion)") }
-                    HStack(spacing: 0) { fact("管理端口", manager.managementAddress, selectable: true); fact("PID", manager.processID.map(String.init) ?? "—") }
-                    HStack(spacing: 0) { fact("启动时间", manager.runningSince?.formatted(date: .abbreviated, time: .standard) ?? "—"); fact("最近连接", manager.lastConnectedAt?.formatted(date: .abbreviated, time: .standard) ?? "—") }
+                    HStack(spacing: 0) { fact(String(localized: "tunnel.configuration.id"), maskedTunnelID, selectable: true); fact(String(localized: "tunnel.runtime"), "v\(manager.runtimeVersion)") }
+                    HStack(spacing: 0) { fact(String(localized: "tunnel.managementPort"), manager.managementAddress, selectable: true); fact("PID", manager.processID.map(String.init) ?? "—") }
+                    HStack(spacing: 0) { fact(String(localized: "service.startedAt"), manager.runningSince?.formatted(date: .abbreviated, time: .standard) ?? "—"); fact(String(localized: "tunnel.lastConnected"), manager.lastConnectedAt?.formatted(date: .abbreviated, time: .standard) ?? "—") }
                 }
             }
             diagnostics
@@ -69,7 +69,7 @@ struct SecureTunnelView: View {
     private var heading: some View {
         HStack(spacing: 10) {
             Image(systemName: "lock.shield").foregroundStyle(.secondary)
-            Text("Secure Tunnel").font(.title2.weight(.semibold))
+            Text("page.secureTunnel").font(.title2.weight(.semibold))
             statusBadge
         }
     }
@@ -83,9 +83,9 @@ struct SecureTunnelView: View {
 
     private var connectionActions: some View {
         HStack(spacing: 8) {
-            Button("启动", action: manager.start).disabled(!canStart)
-            Button("停止", action: manager.stop).disabled(!canStop)
-            Button("重启", action: manager.restart).disabled(!canRestart)
+            Button("action.start", action: manager.start).disabled(!canStart)
+            Button("action.stop", action: manager.stop).disabled(!canStop)
+            Button("action.restart", action: manager.restart).disabled(!canRestart)
         }.controlSize(.regular).fixedSize(horizontal: true, vertical: false)
     }
 
@@ -101,9 +101,9 @@ struct SecureTunnelView: View {
         if case .managementPortOccupied = manager.status {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                Text(manager.detail).font(.callout)
+                Text(String(localized: "tunnel.port.occupiedDetail", defaultValue: "Another process is using \(manager.managementAddress).")).font(.callout)
                 Spacer(minLength: 8)
-                Button("复制诊断命令", action: copyPortDiagnostic).controlSize(.small)
+                Button("action.copyDiagnosticCommand", action: copyPortDiagnostic).controlSize(.small)
             }.padding(10).background(.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 7))
         } else if showsStatusDiagnostic, !diagnosticText.isEmpty {
             HStack(alignment: .top, spacing: 8) {
@@ -116,8 +116,8 @@ struct SecureTunnelView: View {
     private var configurationSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                Label("Configuration", systemImage: "key") .font(.headline)
-                Text(configuration.isConfigured ? "Configured" : "Not Configured")
+                Label("tunnel.configuration.title", systemImage: "key") .font(.headline)
+                Text(configuration.isConfigured ? String(localized: "tunnel.configuration.configured") : String(localized: "tunnel.configuration.notConfigured"))
                     .font(.caption.weight(.medium)).foregroundStyle(configuration.isConfigured ? Color.green : Color.secondary)
                     .padding(.horizontal, 7).padding(.vertical, 3)
                     .background((configuration.isConfigured ? Color.green : Color.secondary).opacity(0.13), in: Capsule())
@@ -125,23 +125,23 @@ struct SecureTunnelView: View {
                 Button {
                     configurationExpanded.toggle()
                 } label: {
-                    Label(configurationExpanded ? "收起" : "展开", systemImage: configurationExpanded ? "chevron.up" : "chevron.down")
+                    Label(configurationExpanded ? String(localized: "action.collapse") : String(localized: "action.expand"), systemImage: configurationExpanded ? "chevron.up" : "chevron.down")
                 }
                 .buttonStyle(.borderless)
                 .controlSize(.small)
-                Link("配置帮助", destination: URL(string: "https://developers.openai.com/api/docs/guides/secure-mcp-tunnels")!).font(.callout)
+                Link("tunnel.configuration.help", destination: URL(string: "https://developers.openai.com/api/docs/guides/secure-mcp-tunnels")!).font(.callout)
             }
             if configurationExpanded {
-                Text("Tunnel ID 保存在本机应用支持目录；Runtime API Key 仅保存在 macOS Keychain，且不会在界面中显示。")
+                Text("tunnel.configuration.storageHelp")
                     .font(.caption).foregroundStyle(.secondary)
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 12) {
-                        TextField("Tunnel ID", text: $tunnelIDDraft).textFieldStyle(.roundedBorder).frame(minWidth: 230, maxWidth: 420)
-                        SecureField("Runtime API Key", text: $runtimeAPIKeyDraft).textFieldStyle(.roundedBorder).frame(minWidth: 230, maxWidth: 420)
+                        TextField("tunnel.configuration.id", text: $tunnelIDDraft).textFieldStyle(.roundedBorder).frame(minWidth: 230, maxWidth: 420)
+                        SecureField("tunnel.configuration.apiKey", text: $runtimeAPIKeyDraft).textFieldStyle(.roundedBorder).frame(minWidth: 230, maxWidth: 420)
                     }
                     VStack(spacing: 8) {
-                        TextField("Tunnel ID", text: $tunnelIDDraft).textFieldStyle(.roundedBorder)
-                        SecureField("Runtime API Key", text: $runtimeAPIKeyDraft).textFieldStyle(.roundedBorder)
+                        TextField("tunnel.configuration.id", text: $tunnelIDDraft).textFieldStyle(.roundedBorder)
+                        SecureField("tunnel.configuration.apiKey", text: $runtimeAPIKeyDraft).textFieldStyle(.roundedBorder)
                     }
                 }
                 ViewThatFits(in: .horizontal) {
@@ -154,22 +154,22 @@ struct SecureTunnelView: View {
 
     private var configurationActions: some View {
         HStack(spacing: 8) {
-            Button("保存配置", action: saveConfiguration)
-            Button("更新密钥", action: updateRuntimeAPIKey).disabled(runtimeAPIKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            Button("删除本地凭证", role: .destructive) { showDeleteConfirmation = true }
+            Button("tunnel.configuration.save", action: saveConfiguration)
+            Button("tunnel.configuration.updateKey", action: updateRuntimeAPIKey).disabled(runtimeAPIKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Button("tunnel.configuration.delete", role: .destructive) { showDeleteConfirmation = true }
                 .disabled(configuration.tunnelID.isEmpty && !configuration.hasRuntimeAPIKey)
         }.fixedSize(horizontal: true, vertical: false)
     }
 
     @ViewBuilder private var configurationHint: some View {
         if let error = configuration.storageError {
-            Label(error, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.red).lineLimit(2)
+            Label(String(localized: "tunnel.configuration.readFailed", defaultValue: "Could not load saved Tunnel configuration: \(error)"), systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.red).lineLimit(2)
         } else if configuration.hasRuntimeAPIKey && configuration.tunnelID.isEmpty {
-            Text("Runtime API Key 已保存；仍需要 Tunnel ID。") .font(.caption).foregroundStyle(.orange)
+            Text("tunnel.configuration.keyNeedsID") .font(.caption).foregroundStyle(.orange)
         } else if configuration.hasRuntimeAPIKey {
-            Label("已保存 Runtime API Key", systemImage: "key.fill").font(.caption).foregroundStyle(.secondary)
+            Label("tunnel.configuration.keySaved", systemImage: "key.fill").font(.caption).foregroundStyle(.secondary)
         } else {
-            Text("首次保存需要同时填写 Tunnel ID 和 Runtime API Key。") .font(.caption).foregroundStyle(.secondary)
+            Text("tunnel.configuration.firstSave") .font(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -178,21 +178,21 @@ struct SecureTunnelView: View {
     }
     private var logControls: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) { Text("Tunnel Live Logs").font(.headline); logFilter; Spacer(minLength: 8); logActions }
-            VStack(alignment: .leading, spacing: 10) { HStack { Text("Tunnel Live Logs").font(.headline); Spacer(); logActions }; logFilter }
+            HStack(spacing: 12) { Text("tunnel.logs.live").font(.headline); logFilter; Spacer(minLength: 8); logActions }
+            VStack(alignment: .leading, spacing: 10) { HStack { Text("tunnel.logs.live").font(.headline); Spacer(); logActions }; logFilter }
         }.padding(.horizontal, 20).padding(.vertical, 11)
     }
     private var logFilter: some View {
-        Picker("过滤", selection: $filter) {
-            Text("All").tag(TunnelManager.LogLevel?.none)
-            ForEach(TunnelManager.LogLevel.allCases, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
+        Picker("logs.filter", selection: $filter) {
+            Text("filter.all").tag(TunnelManager.LogLevel?.none)
+            ForEach(TunnelManager.LogLevel.allCases, id: \.self) { Text(logLevelTitle($0)).tag(Optional($0)) }
         }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 350)
     }
     private var logActions: some View {
         HStack(spacing: 8) {
-            Toggle("自动滚动", isOn: $autoScroll).toggleStyle(.checkbox)
-            Button("复制全部", action: copyAll).disabled(entries.isEmpty)
-            Button("清空显示", role: .destructive, action: manager.clearDisplayedLogs).disabled(manager.logs.isEmpty)
+            Toggle("logs.autoScroll", isOn: $autoScroll).toggleStyle(.checkbox)
+            Button("action.copyAll", action: copyAll).disabled(entries.isEmpty)
+            Button("action.clearDisplay", role: .destructive, action: manager.clearDisplayedLogs).disabled(manager.logs.isEmpty)
         }.fixedSize(horizontal: true, vertical: false)
     }
 
@@ -223,7 +223,7 @@ struct SecureTunnelView: View {
                 Text(entry.stage).foregroundStyle(.secondary).frame(width: 112, alignment: .leading).lineLimit(1)
                 Text(logSummary(for: entry)).lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 4)
-                Button(expandedLogEntries.contains(entry.id) ? "收起" : "详情") {
+                Button(expandedLogEntries.contains(entry.id) ? String(localized: "action.collapse") : String(localized: "action.details")) {
                     toggleLogDetails(entry.id)
                 }
                 .buttonStyle(.borderless)
@@ -248,7 +248,7 @@ struct SecureTunnelView: View {
         guard id.count > 16 else { return id.isEmpty ? "—" : id }
         return "\(id.prefix(10))…\(id.suffix(6))"
     }
-    private var statusText: String { switch manager.status { case .stopped: "Stopped"; case .starting: "Starting"; case .running: "Running"; case .connected: "Connected"; case .disconnected: "Disconnected"; case .error: "Error"; case .managementPortOccupied: "Port Occupied"; case .stopping: "Stopping" } }
+    private var statusText: String { switch manager.status { case .stopped: String(localized: "service.status.stopped"); case .starting: String(localized: "service.status.starting"); case .running: String(localized: "service.status.running"); case .connected: String(localized: "tunnel.status.connected"); case .disconnected: String(localized: "tunnel.status.disconnected"); case .error: String(localized: "service.status.error"); case .managementPortOccupied: String(localized: "service.status.portOccupied"); case .stopping: String(localized: "service.status.stopping") } }
     private var statusSymbol: String { switch manager.status { case .connected: "checkmark.circle.fill"; case .disconnected, .managementPortOccupied, .error: "exclamationmark.triangle.fill"; case .starting, .stopping: "arrow.triangle.2.circlepath"; case .running: "circle.dotted"; case .stopped: "stop.circle" } }
     private var statusColor: Color { switch manager.status { case .connected: .green; case .disconnected, .managementPortOccupied: .orange; case .error: .red; case .stopped, .starting, .running, .stopping: .secondary } }
     private var isError: Bool { if case .error = manager.status { return true }; return false }
@@ -264,36 +264,43 @@ struct SecureTunnelView: View {
     private var canRestart: Bool { manager.processID != nil }
     private var logEmptyTitle: String {
         switch manager.status {
-        case .stopped: return configuration.isConfigured ? "Tunnel 已停止" : "Tunnel 尚未配置"
-        case .connected: return "Tunnel 已连接"
-        case .error: return "Tunnel 连接失败"
-        case .managementPortOccupied: return "管理端口被外部进程占用"
-        case .starting: return "正在连接 Secure Tunnel"
-        case .running: return "Tunnel 正在建立连接"
-        case .disconnected: return "Tunnel 尚未连接"
-        case .stopping: return "正在停止 Secure Tunnel"
+        case .stopped: return configuration.isConfigured ? String(localized: "tunnel.empty.stopped") : String(localized: "tunnel.empty.notConfigured")
+        case .connected: return String(localized: "tunnel.empty.connected")
+        case .error: return String(localized: "tunnel.empty.error")
+        case .managementPortOccupied: return String(localized: "tunnel.empty.portOccupied")
+        case .starting: return String(localized: "tunnel.empty.starting")
+        case .running: return String(localized: "tunnel.empty.connecting")
+        case .disconnected: return String(localized: "tunnel.empty.disconnected")
+        case .stopping: return String(localized: "tunnel.empty.stopping")
         }
     }
     private var logEmptyDescription: String {
-        if let stage = manager.lastFailureStage { return "失败阶段：\(stage)。\n\(diagnosticText)" }
+        if let stage = manager.lastFailureStage { return String(localized: "tunnel.diagnostics.failureStage", defaultValue: "Failure stage: \(stage)\n\(diagnosticText)") }
         switch manager.status {
         case .stopped where !configuration.isConfigured:
-            return "请在 Configuration 中填写 Tunnel ID 和 Runtime API Key 后再启动。"
+            return String(localized: "tunnel.empty.configureHelp")
         case .stopped:
-            return "Tunnel 配置已保存，但当前没有运行。"
+            return String(localized: "tunnel.empty.stoppedHelp")
         case .connected:
-            return "Secure Tunnel 已连接，等待新的 runtime 日志。"
+            return String(localized: "tunnel.empty.connectedHelp")
         case .starting, .running:
-            return "正在完成本地健康检查并建立控制平面连接。"
+            return String(localized: "tunnel.empty.connectingHelp")
         case .disconnected:
             return diagnosticText
         case .stopping:
-            return "正在结束由 JobPipeline 启动的 Tunnel runtime。"
+            return String(localized: "tunnel.empty.stoppingHelp")
         case .error, .managementPortOccupied:
             return diagnosticText
         }
     }
     private var logEmptySymbol: String { switch manager.status { case .error, .managementPortOccupied: "exclamationmark.triangle"; case .connected: "link"; case .stopped: configuration.isConfigured ? "stop.circle" : "lock"; case .starting, .running, .disconnected, .stopping: "arrow.triangle.2.circlepath" } }
+    private func logLevelTitle(_ level: TunnelManager.LogLevel) -> LocalizedStringKey {
+        switch level {
+        case .info: "logs.level.info"
+        case .warning: "logs.level.warning"
+        case .error: "logs.level.error"
+        }
+    }
     private func logColor(_ level: TunnelManager.LogLevel) -> Color { switch level { case .info: .secondary; case .warning: .orange; case .error: .red } }
     private func logSummary(for entry: TunnelManager.LogEntry) -> String {
         if entry.stage == "Runtime Output", let message = runtimeField("msg", in: entry.text), !message.isEmpty {
@@ -318,7 +325,7 @@ struct SecureTunnelView: View {
     }
     private func copyAll() { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(entries.map { "\($0.timestamp.formatted(date: .omitted, time: .standard)) [\($0.level.rawValue)] [\($0.stage)] \($0.text)" }.joined(separator: "\n"), forType: .string) }
     private func copyPortDiagnostic() { NSPasteboard.general.clearContents(); NSPasteboard.general.setString("lsof -nP -iTCP:38471 -sTCP:LISTEN", forType: .string) }
-    private func saveConfiguration() { do { try configuration.save(tunnelID: tunnelIDDraft, runtimeAPIKey: runtimeAPIKeyDraft.isEmpty ? nil : runtimeAPIKeyDraft); runtimeAPIKeyDraft = "" } catch { configurationError = error.localizedDescription } }
-    private func updateRuntimeAPIKey() { do { try configuration.updateRuntimeAPIKey(runtimeAPIKeyDraft); runtimeAPIKeyDraft = "" } catch { configurationError = error.localizedDescription } }
-    private func deleteConfiguration() { do { manager.stop(); try configuration.deleteConfiguration(); tunnelIDDraft = ""; runtimeAPIKeyDraft = "" } catch { configurationError = error.localizedDescription } }
+    private func saveConfiguration() { do { try configuration.save(tunnelID: tunnelIDDraft, runtimeAPIKey: runtimeAPIKeyDraft.isEmpty ? nil : runtimeAPIKeyDraft); runtimeAPIKeyDraft = "" } catch { configurationError = (error as? TunnelConfigurationStore.ConfigurationError)?.displayMessage ?? error.localizedDescription } }
+    private func updateRuntimeAPIKey() { do { try configuration.updateRuntimeAPIKey(runtimeAPIKeyDraft); runtimeAPIKeyDraft = "" } catch { configurationError = (error as? TunnelConfigurationStore.ConfigurationError)?.displayMessage ?? error.localizedDescription } }
+    private func deleteConfiguration() { do { manager.stop(); try configuration.deleteConfiguration(); tunnelIDDraft = ""; runtimeAPIKeyDraft = "" } catch { configurationError = (error as? TunnelConfigurationStore.ConfigurationError)?.displayMessage ?? error.localizedDescription } }
 }

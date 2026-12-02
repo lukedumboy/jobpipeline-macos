@@ -10,24 +10,24 @@ struct OverviewView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                Text("Overview").font(.largeTitle).fontWeight(.bold)
+                Text("page.overview").font(.largeTitle).fontWeight(.bold)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 145), spacing: 12)], spacing: 12) {
-                    metric("总岗位数", metrics.totalApplications)
-                    metric("活跃流程", metrics.activeApplications)
-                    metric("已结束", metrics.endedApplications)
-                    metric("今日投递", metrics.todayApplications)
-                    metric("今日推进事件", metrics.todayEvents)
-                    metric("本周投递", metrics.weekApplications)
+                    metric("overview.totalApplications", metrics.totalApplications)
+                    metric("overview.activeApplications", metrics.activeApplications)
+                    metric("overview.closedApplications", metrics.endedApplications)
+                    metric("overview.todayApplications", metrics.todayApplications)
+                    metric("overview.todayEvents", metrics.todayEvents)
+                    metric("overview.weekApplications", metrics.weekApplications)
                 }
-                GroupBox("Daily Progress · 最近 14 天") {
+                GroupBox("overview.dailyProgress") {
                     Chart {
                         ForEach(metrics.dailyProgress()) { day in
-                            LineMark(x: .value("日期", day.date), y: .value("数量", day.applicationCount))
-                                .foregroundStyle(by: .value("系列", "Applications"))
-                                .symbol(by: .value("系列", "Applications"))
-                            LineMark(x: .value("日期", day.date), y: .value("数量", day.eventCount))
-                                .foregroundStyle(by: .value("系列", "Events"))
-                                .symbol(by: .value("系列", "Events"))
+                            LineMark(x: .value(String(localized: "field.date"), day.date), y: .value(String(localized: "overview.axis.count"), day.applicationCount))
+                                .foregroundStyle(by: .value(String(localized: "overview.series"), String(localized: "page.applications")))
+                                .symbol(by: .value(String(localized: "overview.series"), String(localized: "page.applications")))
+                            LineMark(x: .value(String(localized: "field.date"), day.date), y: .value(String(localized: "overview.axis.count"), day.eventCount))
+                                .foregroundStyle(by: .value(String(localized: "overview.series"), String(localized: "page.events")))
+                                .symbol(by: .value(String(localized: "overview.series"), String(localized: "page.events")))
                         }
                     }
                     .chartXAxis { AxisMarks(values: .stride(by: .day, count: 2)) }
@@ -36,17 +36,17 @@ struct OverviewView: View {
                     .padding(.top, 8)
                 }
                 HStack(alignment: .top, spacing: 16) {
-                    DistributionView(title: "Priority Distribution", values: metrics.priorityDistribution)
-                    DistributionView(title: "Status Distribution", values: metrics.statusDistribution)
-                    DistributionView(title: "Stage Distribution", values: metrics.stageDistribution)
+                    DistributionView(title: "overview.priorityDistribution", values: metrics.priorityDistribution, label: ApplicationDisplayLabel.priority)
+                    DistributionView(title: "overview.statusDistribution", values: metrics.statusDistribution, label: ApplicationDisplayLabel.status)
+                    DistributionView(title: "overview.stageDistribution", values: metrics.stageDistribution, label: ApplicationDisplayLabel.stage)
                 }
             }
             .padding(24)
         }
-        .navigationTitle("Overview")
+        .navigationTitle(ProjectPage.overview.title)
     }
 
-    private func metric(_ title: String, _ value: Int) -> some View {
+    private func metric(_ title: LocalizedStringKey, _ value: Int) -> some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 5) {
                 Text(title).foregroundStyle(.secondary)
@@ -58,18 +58,19 @@ struct OverviewView: View {
 }
 
 private struct DistributionView: View {
-    let title: String
+    let title: LocalizedStringKey
     let values: [(value: String, count: Int)]
+    let label: (String) -> String
 
     var body: some View {
         GroupBox(title) {
             if values.isEmpty {
-                Text("暂无数据").foregroundStyle(.secondary)
+                Text("overview.noDistribution").foregroundStyle(.secondary)
             } else {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(values, id: \.value) { item in
                         HStack {
-                            Text(item.value).lineLimit(1)
+                            Text(label(item.value)).lineLimit(1)
                             Spacer()
                             Text(item.count, format: .number).foregroundStyle(.secondary)
                         }

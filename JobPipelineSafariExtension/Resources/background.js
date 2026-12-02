@@ -173,6 +173,91 @@ async function extract(request) {
         }
     }
 }
+const LOCATOR_URL = "http://127.0.0.1:3333/internal/safari-tab-locator";
+const locatorRequests = new Set();
+
+function bossJobTabID(value) {
+    try {
+        const url = new URL(value);
+        if (url.protocol !== "https:" || url.username || url.password || url.port ||
+            !(ALLOWED_HOSTS.has(url.hostname) || url.hostname.endsWith(".zhipin.com"))) return null;
+        return url.pathname.match(/^\/(?:job_detail|mpa\/html\/weijd\/weijd-job)\/([A-Za-z0-9_-]+)(?:\.html)?$/)?.[1] ?? null;
+    } catch {
+        return null;
+    }
+}
+
+async function locateBossJobTab(request) {
+    const { requestId, callbackToken, deadlineMs, url } = request ?? {};
+    if (typeof requestId !== "string" || typeof callbackToken !== "string" ||
+        !Number.isSafeInteger(deadlineMs) || Date.now() >= deadlineMs || locatorRequests.has(requestId)) return;
+    locatorRequests.add(requestId);
+    setTimeout(() => locatorRequests.delete(requestId), deadlineMs - Date.now());
+
+    const current = () => Date.now() < deadlineMs;
+    const post = (action, payload = {}) => fetch(`${LOCATOR_URL}/${action}`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ requestId, callbackToken, ...payload }),
+    });
+    const report = (status, fields = {}) => post("result", { result: { status, ...fields } }).catch(() => {});
+    const denied = (error) => /permission|unauthori[sz]ed|access denied|not allowed/i.test(error?.message ?? "");
+    const jobID = bossJobTabID(url);
+    if (!jobID) return report("invalid_source_url");
+    if (!browser.tabs?.query || !browser.tabs?.get || !browser.tabs?.update) return report("permission_denied");
+
+    let candidates;
+    try {
+        candidates = (await browser.tabs.query({})).filter(tab => bossJobTabID(tab.url) === jobID);
+    } catch (error) {
+        return report(denied(error) ? "permission_denied" : "activation_failed");
+    }
+    if (!current()) return;
+    if (!candidates.length) return report("not_found");
+    if (candidates.length > 1) return report("multiple_matches", { match_count: candidates.length });
+    const tabID = candidates[0].id;
+    if (!Number.isInteger(tabID)) return report("tab_unavailable");
+
+    // The server consumes this permit once, even if the extension restarts.
+    try {
+        const permit = await post("activate");
+        if (permit.status !== 204 || !current()) return;
+    } catch {
+        return;
+    }
+
+    let tab;
+    try {
+        tab = await browser.tabs.get(tabID);
+    } catch (error) {
+        return report(denied(error) ? "permission_denied" : "tab_unavailable");
+    }
+    if (!tab.url) return report("permission_denied");
+    if (bossJobTabID(tab.url) !== jobID) return report("tab_changed");
+    if (!current()) return;
+
+    let activated;
+    try {
+        await browser.tabs.update(tabID, { active: true });
+        activated = await browser.tabs.get(tabID);
+    } catch (error) {
+        return report(denied(error) ? "permission_denied" : "tab_unavailable");
+    }
+    if (!activated.url) return report("permission_denied");
+    if (bossJobTabID(activated.url) !== jobID) return report("tab_changed");
+    if (!activated.active) return report("activation_failed");
+
+    let focused = false;
+    try {
+        if (current() && browser.windows?.update && Number.isInteger(activated.windowId)) {
+            const window = await browser.windows.update(activated.windowId, { focused: true });
+            focused = window?.id === activated.windowId && window.focused === true;
+        }
+    } catch {
+        // The tab is selected even if Safari declines to focus its window.
+    }
+    return report(focused ? "matched" : "partial_success", { tab_activated: true, window_focused: focused });
+}
+
 function connectNativePort() {
     nativeReconnectScheduled = false;
     try {
@@ -181,6 +266,7 @@ function connectNativePort() {
         port.onMessage.addListener((message) => {
             if (message?.name === "extractBossJob") extract(message.userInfo);
             else if (message?.name === "jobPipelineProbe") probe(message.userInfo);
+            else if (message?.name === "locateBossJobTab") locateBossJobTab(message.userInfo);
         });
         port.onDisconnect.addListener(() => {
             console.warn("[JobPipeline native] port disconnected", browser.runtime.lastError?.message || "");

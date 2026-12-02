@@ -22,29 +22,33 @@ struct EventsView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Picker("事件类型", selection: $typeFilter) {
-                    Text("全部事件类型").tag(String?.none)
+                Picker("events.type", selection: $typeFilter) {
+                    Text("events.allTypes").tag(String?.none)
                     ForEach(types, id: \.self) { Text($0).tag(Optional($0)) }
                 }.frame(maxWidth: 220)
                 Spacer()
             }
             .padding(12)
-            if filteredEvents.isEmpty {
-                ContentUnavailableView("没有符合当前条件的事件", systemImage: "calendar.badge.exclamationmark")
+            if events.isEmpty {
+                ContentUnavailableView("events.empty", systemImage: "calendar")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if filteredEvents.isEmpty {
+                ContentUnavailableView("events.empty.filtered", systemImage: "calendar.badge.exclamationmark")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List(filteredEvents) { event in
                     let application = byApplicationID[event.applicationID]
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
-                            Text(event.date).foregroundStyle(.secondary)
+                            Text(DateOnly.display(event.date)).foregroundStyle(.secondary)
                             Text(event.type).fontWeight(.medium)
                             Spacer()
                             Text(event.source).font(.caption).foregroundStyle(.secondary)
                         }
                         if let application {
-                            Text("\(application.company)｜\(application.role)")
+                            Text(verbatim: "\(application.company)｜\(application.role)")
                         } else {
-                            Label("Unknown Application · \(event.applicationID)", systemImage: "exclamationmark.triangle")
+                            Label(String(localized: "event.applicationMissing.identifier", defaultValue: "Unknown Application · \(event.applicationID)"), systemImage: "exclamationmark.triangle")
                                 .foregroundStyle(.orange)
                         }
                         if let detail = event.detail, !detail.isEmpty { Text(detail).foregroundStyle(.secondary) }
@@ -53,9 +57,9 @@ struct EventsView: View {
                 }
             }
         }
-        .searchable(text: $searchText, prompt: "搜索公司、岗位、类型或详情")
+        .searchable(text: $searchText, prompt: "events.search")
         .searchFocused($isSearchFocused)
         .focusedSceneValue(\.jobPipelineSearchFieldFocus, $isSearchFocused)
-        .navigationTitle("Events")
+        .navigationTitle(ProjectPage.events.title)
     }
 }

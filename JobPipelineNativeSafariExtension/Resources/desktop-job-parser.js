@@ -1,0 +1,1 @@
+../../JobPipelineSafariExtension/Resources/desktop-job-parser.js

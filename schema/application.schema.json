@@ -44,29 +44,86 @@
           "type": "object",
           "required": ["title", "salary_text", "location_text", "experience_text", "education_text", "description", "page_tags"],
           "properties": {
-            "title": { "$ref": "#/$defs/nullableString" }, "salary_text": { "$ref": "#/$defs/nullableString" },
-            "location_text": { "$ref": "#/$defs/nullableString" }, "experience_text": { "$ref": "#/$defs/nullableString" },
-            "education_text": { "$ref": "#/$defs/nullableString" }, "description": { "$ref": "#/$defs/nullableString" },
-            "page_tags": { "type": ["array", "null"], "items": { "type": "string" } }
-          }
+            "title": {"$ref": "#/$defs/nullableString", "description": "Original job title as shown in the source. Do not combine it with other fields or analysis. Use null if unconfirmed."},
+            "salary_text": {"$ref": "#/$defs/nullableString", "description": "Original salary field as shown in the source. Do not infer salary or append an assessment. Use null if unconfirmed."},
+            "location_text": {"$ref": "#/$defs/nullableString", "description": "Original job location as shown in the source. Do not append other fields or analysis. Use null if unconfirmed."},
+            "experience_text": {"$ref": "#/$defs/nullableString", "description": "Original experience requirement field or label as shown in the source. Do not derive it from the JD or append analysis. Use null if unconfirmed."},
+            "education_text": {"$ref": "#/$defs/nullableString", "description": "Original education requirement field or label as shown in the source. Do not derive it from the JD or append analysis. Use null if unconfirmed."},
+            "description": {"$ref": "#/$defs/nullableString", "description": "Original job description (JD) from the source. Preserve its wording and language without summaries, rewrites, translations, or inserted analytical comments. Use null if unconfirmed."},
+            "page_tags": {
+              "type": ["array", "null"],
+              "items": {"type": "string"},
+              "description": "Only tags actually shown in the source. Do not turn inferred requirements or analysis into tags. Use null when source tags cannot be confirmed."
+            }
+          },
+          "description": "Original job fields from the source. Keep each field separate from both other source fields and the assessment."
         },
         "company": {
-          "type": "object", "required": ["name", "short_name", "size_text", "industry_text", "financing_text"],
-          "properties": { "name": { "$ref": "#/$defs/nullableString" }, "short_name": { "$ref": "#/$defs/nullableString" }, "size_text": { "$ref": "#/$defs/nullableString" }, "industry_text": { "$ref": "#/$defs/nullableString" }, "financing_text": { "$ref": "#/$defs/nullableString" } }
-        },
-        "recruiter": { "type": "object", "required": ["name", "title", "company_text"], "properties": { "name": { "$ref": "#/$defs/nullableString" }, "title": { "$ref": "#/$defs/nullableString" }, "company_text": { "$ref": "#/$defs/nullableString" } } },
-        "workplace": { "type": "object", "required": ["address_text"], "properties": { "address_text": { "$ref": "#/$defs/nullableString" } } },
-        "metadata": {
-          "type": "object", "required": ["source_url", "extracted_at", "status", "schema_version", "missing_fields", "errors"],
+          "type": "object",
+          "required": ["name", "short_name", "size_text", "industry_text", "financing_text"],
           "properties": {
-            "source_url": { "$ref": "#/$defs/nullableString" }, "extracted_at": { "$ref": "#/$defs/nullableString" },
-            "status": { "anyOf": [{ "enum": ["success", "partial", "blocked", "error"] }, { "type": "null" }] }, "schema_version": { "$ref": "#/$defs/nullableString" },
-            "missing_fields": { "type": "array", "items": { "type": "string" } }, "errors": { "type": "array", "items": { "type": "string" } }
-          }
+            "name": {"$ref": "#/$defs/nullableString", "description": "Company name as provided by the source. Use null if unconfirmed."},
+            "short_name": {"$ref": "#/$defs/nullableString", "description": "Company short name as provided by the source. Do not derive an abbreviation. Use null if unconfirmed."},
+            "size_text": {"$ref": "#/$defs/nullableString", "description": "Original company size field as shown in the source. Use null if unconfirmed."},
+            "industry_text": {"$ref": "#/$defs/nullableString", "description": "Original company industry field as shown in the source. Use null if unconfirmed."},
+            "financing_text": {"$ref": "#/$defs/nullableString", "description": "Original company financing field as shown in the source. Use null if unconfirmed."}
+          },
+          "description": "Company facts explicitly supported by the source."
+        },
+        "recruiter": {
+          "type": "object",
+          "required": ["name", "title", "company_text"],
+          "properties": {
+            "name": {"$ref": "#/$defs/nullableString", "description": "Recruiter name as shown in the source. Use null if unconfirmed."},
+            "title": {"$ref": "#/$defs/nullableString", "description": "Recruiter title as shown in the source. Use null if unconfirmed."},
+            "company_text": {"$ref": "#/$defs/nullableString", "description": "Company text associated with the recruiter in the source. Do not infer it from the job company. Use null if unconfirmed."}
+          },
+          "description": "Recruiter facts explicitly supported by the source."
+        },
+        "workplace": {
+          "type": "object",
+          "required": ["address_text"],
+          "properties": {
+            "address_text": {"$ref": "#/$defs/nullableString", "description": "Original workplace address as shown in the source. Do not infer it from the job location. Use null if unconfirmed."}
+          },
+          "description": "Workplace facts explicitly supported by the source."
+        },
+        "metadata": {
+          "type": "object",
+          "required": ["source_url", "extracted_at", "status", "schema_version", "missing_fields", "errors"],
+          "properties": {
+            "source_url": {"$ref": "#/$defs/nullableString", "description": "Known source URL for the captured posting. Use null if unconfirmed."},
+            "extracted_at": {"$ref": "#/$defs/nullableString", "description": "Observed capture timestamp, when known. Use null if unconfirmed."},
+            "status": {"anyOf": [{"enum": ["success", "partial", "blocked", "error"]}, {"type": "null"}], "description": "Actual extraction status. Do not use it to indicate job suitability or eligibility."},
+            "schema_version": {"$ref": "#/$defs/nullableString", "description": "Known schema version of the capture payload. Use null if unconfirmed."},
+            "missing_fields": {
+              "type": "array",
+              "items": {"type": "string"},
+              "description": "Field identifiers for information unavailable from the source or not captured. Do not list matching gaps or candidate requirements here."
+            },
+            "errors": {
+              "type": "array",
+              "items": {"type": "string"},
+              "description": "Actual errors encountered while extracting the posting. Do not put requirement conflicts, risks, or job-match analysis here."
+            }
+          },
+          "description": "Source provenance, capture completeness, and actual extraction results. Keep job-match analysis in assessment.notes."
         }
+      },
+      "description": "Source Fidelity: Posting preserves only recruiting facts explicitly supported by the original source. Reuse the original Posting for an existing Inbox item. When extracting from user-supplied screenshots or text, keep the original fields and use null for unconfirmed nullable fields. Do not infer missing facts from other fields. Put analysis in assessment.notes. Correct Posting fields only with explicit user authorization and supporting source evidence."
+    },
+    "assessment": {
+      "type": "object",
+      "required": ["match_score", "score_origin", "eligibility", "rating_policy_version", "notes"],
+      "additionalProperties": false,
+      "properties": {
+        "match_score": { "type": ["integer", "null"], "minimum": 0, "maximum": 100 },
+        "score_origin": { "enum": ["legacy_mapped", "evaluated", null] },
+        "eligibility": { "enum": ["eligible", "needs_verification", "excluded", null] },
+        "rating_policy_version": { "type": ["integer", "null"], "minimum": 1 },
+        "notes": { "type": ["string", "null"], "description": "Record job-match analysis, inferences, conflicting requirements, risks, and questions to verify. Keep those findings out of the source Posting." }
       }
     },
-    "assessment": { "type": "object", "required": ["rating", "notes"], "properties": { "rating": { "$ref": "#/$defs/nullableString" }, "notes": { "$ref": "#/$defs/nullableString" } } },
     "tracking": {
       "type": "object", "required": ["status", "stage", "priority", "applied_date", "last_updated", "next_follow_up", "contact_text", "source_text"],
       "properties": {

@@ -1,8 +1,3 @@
 # JobPipeline macOS app
 
-The native SwiftUI application lives in this directory. It opens user-selected
-JSONL projects and provides overview, applications, events, activity, local MCP
-server, and optional Secure Tunnel workspaces.
-
-For build instructions, supported architecture, project data layout, and
-privacy guidance, see the repository [README](../README.md).
+The SwiftUI app uses ProjectStore and GRDB to manage the selected SQLite workspace. See the [public README](../README.md) for setup and [integration guide](../docs/MCP_AND_SAFARI.md) for the MCP and Safari boundaries.

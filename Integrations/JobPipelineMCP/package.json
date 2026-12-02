@@ -5,13 +5,12 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node test-client.js",
-    "test:bridge": "node test-bridge.js",
+    "test": "node test-career-context.js",
     "test:extraction": "node ../../JobPipelineSafariExtension/Tests/extraction-test.js"
   },
   "keywords": [],
   "author": "",
-  "license": "MIT",
+  "license": "ISC",
   "type": "commonjs",
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

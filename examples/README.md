@@ -1,10 +1,5 @@
-# Examples
+# Examples and fixtures
 
-The repository deliberately does not include real job-search data.
+Use **Create a New Project** in JobPipeline to initialize an empty SQLite workspace. It creates `data/jobpipeline.sqlite` and `data/storage.json`.
 
-`Tests/Fixtures/ApplicationSchemaV2Project` is a fully fictional Schema v2
-project containing `applications.jsonl` and `events.jsonl`. Copy it outside the
-repository before opening it in JobPipeline for local exploration.
-
-Do not replace the fixture with personal applications, event history, resume
-content, recruiter details, or credentials.
+The JSONL files under `Tests/Fixtures/` are fictional data for historical migration and regression tests. Use a copy for migration experiments. Keep personal data outside the source checkout.
