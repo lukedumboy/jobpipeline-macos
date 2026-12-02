@@ -2,6 +2,10 @@
 
 JobPipeline is a local-first, AI-integrated job search workspace for macOS. It brings captured jobs, applications, follow-ups, career information, and AI-assisted work into one user-owned workspace. This is the **v0.2.0 source-only Public Preview**. See the [release notes](docs/RELEASE_NOTES.md).
 
+![JobPipeline Overview dashboard with application totals and a daily progress chart](docs/assets/screenshots/overview.png)
+
+Screenshots show the actual application interface, with personal information and sensitive operational data anonymized for public presentation.
+
 ## Core features
 
 - Create, open, close, and restore SQLite workspaces, with a welcome window and recent projects.
@@ -10,6 +14,14 @@ JobPipeline is a local-first, AI-integrated job search workspace for macOS. It b
 - Create, edit, import, export, and copy multiple Markdown career documents. The editor preserves source text and uses explicit saves.
 - Connect a trusted local MCP client for project queries and controlled writes. The embedded native Safari extension captures the current supported BOSS job page and saves it to Inbox.
 - Use the main app and native Safari extension in English or Simplified Chinese. iPhone Mirroring capture and OCR are available as a preview.
+
+| Applications | Career Profile |
+| --- | --- |
+| ![Applications table with dates, companies, and roles](docs/assets/screenshots/applications.png) | ![Career Profile summary and career document list](docs/assets/screenshots/career-profile.png) |
+| **Job Search Strategy** | **MCP Server** |
+| ![Job Search Strategy with targets, constraints, and preferences](docs/assets/screenshots/job-search-strategy.png) | ![MCP Server status and recent tool requests](docs/assets/screenshots/mcp-server.png) |
+
+[View all screenshots](docs/SCREENSHOTS.md)
 
 ## Architecture
 
